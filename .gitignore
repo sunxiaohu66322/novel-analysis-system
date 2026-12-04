@@ -31,12 +31,3 @@ htmlcov/
 
 # Browser profiles and screenshots generated while validating the demo
 demo/shots/
-
-# 本定制版追加：不发布任何小说原文与生成的报告
-tests/*.txt
-reports/distillation-*.md
-reports/technique-migration-*.md
-reports/ab-c-reveal.md
-reports/V2-deep-*.md
-*.bak-*
-操作面板.md

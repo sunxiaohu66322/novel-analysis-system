@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>技法卡 · 小说分析系统</title>
+<style>
+  :root{--paper:#f7f6f2;--white:#fcfbf8;--ink:#25231f;--quiet:#777168;--line:#ded9cf;--red:#ab432f;--green:#557459;--serif:"Noto Serif SC",SimSun,serif;--sans:"Microsoft YaHei","Segoe UI",sans-serif}
+  *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.7 var(--sans)}
+  header{border-bottom:1px solid var(--line);background:var(--white)}
+  .head{max-width:1180px;margin:auto;padding:20px 28px;display:flex;align-items:end;gap:14px;flex-wrap:wrap}
+  .mark{width:36px;height:36px;background:var(--red);color:#fff;display:grid;place-items:center;font:24px var(--serif);border-radius:3px}
+  .brand{font:700 22px var(--serif);letter-spacing:.06em}.subtitle{color:var(--quiet);font-size:12px}
+  .tools{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+  select,input{border:1px solid var(--line);background:#fff;padding:7px 10px;color:var(--ink)}
+  main{max-width:1180px;margin:auto;padding:20px 28px 70px}
+  .status{min-height:22px;color:var(--quiet);font-size:13px;margin-bottom:10px}
+  .grid{display:grid;gap:14px}
+  .card{border:1px solid var(--line);background:var(--white);padding:16px 20px}
+  .card h2{font:700 18px var(--serif);margin:0 0 4px}
+  .meta{display:flex;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--quiet);margin-bottom:10px}
+  .tag{border:1px solid var(--line);border-radius:20px;padding:1px 9px}
+  .tag.dep-director{color:#7a4b1f;border-color:#d8c1a6}
+  .tag.dep-character{color:#2f5a6b;border-color:#b6ccd6}
+  .tag.dep-prose{color:#4a6b3a;border-color:#c2d4b6}
+  .tag.dep-plot{color:#6b2f5a;border-color:#d6b6cc}
+  .tag.st-verified{color:var(--green);border-color:#b9c7b8}
+  .tag.st-limited{color:#8a6d1f;border-color:#e0d3a8}
+  .tag.st-rejected{color:var(--red);border-color:#d7a69b}
+  .card p{margin:6px 0;font-size:14px}
+  .card b{color:var(--red);font-weight:600}
+  details summary{cursor:pointer;color:var(--red);font-size:13px;margin-top:8px}
+  .block{display:grid;gap:6px;margin-top:8px}
+  .block div{font-size:13px}
+  .block span.k{color:var(--quiet);display:inline-block;min-width:92px}
+  ul{margin:4px 0;padding-left:20px}li{font-size:13px;margin:2px 0}
+  .ev{border-left:3px solid var(--line);padding:2px 0 2px 12px;margin:6px 0;font-size:13px;color:#3d3a34}
+  .ev small{display:block;color:var(--quiet)}
+  .empty{padding:24px;color:var(--quiet)}
+</style>
+</head>
+<body>
+<header><div class="head">
+  <div class="mark">技</div>
+  <div><div class="brand">技法卡</div><div class="subtitle">检索少量高相关卡片，而不是读完整份报告 · 每条证据可回溯到原文</div></div>
+  <div class="tools">
+    <select id="department" aria-label="知识分类">
+      <option value="">全部分类</option>
+      <option value="director">场景导演（9136）</option>
+      <option value="character">人物表演（NCSE）</option>
+      <option value="plot">剧情结构（35格子）</option>
+      <option value="prose">文学表达</option>
+    </select>
+    <input id="q" placeholder="搜技法名 / 机制 / 要解决的问题" size="26">
+    <select id="status" aria-label="验证状态">
+      <option value="">全部状态</option>
+      <option value="draft">draft 待验证</option>
+      <option value="verified">verified 已验证</option>
+      <option value="limited">limited 适用受限</option>
+      <option value="rejected">rejected 无效</option>
+    </select>
+    <a href="/dashboard" style="align-self:center;font-size:13px;color:var(--quiet)">返回观察台</a>
+    <a href="/distill" style="align-self:center;font-size:13px;color:var(--quiet)">全书蒸馏</a>
+  </div>
+</div></header>
+<main>
+  <div id="status" class="status"></div>
+  <div id="list" class="grid"></div>
+</main>
+<script>
+const api = '/api/v1';
+const $ = (id) => document.getElementById(id);
+const DEP_LABEL = {director: '场景导演', character: '人物表演', plot: '剧情结构', prose: '文学表达'};
+const CONF_LABEL = {observed: '原文可观察', inferred: '模型推测'};
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function listBlock(title, items) {
+  if (!items || !items.length) return null;
+  const wrap = el('div');
+  wrap.append(el('span', 'k', title));
+  const ul = el('ul');
+  for (const item of items) ul.append(el('li', null, item));
+  wrap.append(ul);
+  return wrap;
+}
+
+function renderCard(card) {
+  const box = el('article', 'card');
+  box.append(el('h2', null, card.technique_name));
+  const meta = el('div', 'meta');
+  meta.append(el('span', 'tag dep-' + card.target_department, DEP_LABEL[card.target_department] || card.target_department));
+  meta.append(el('span', 'tag st-' + card.validation_status, card.validation_status));
+  meta.append(el('span', 'tag', '信心：' + (CONF_LABEL[card.confidence] || card.confidence)));
+  meta.append(el('span', 'tag', card.technique_id));
+  meta.append(el('span', 'tag', 'v' + card.version));
+  box.append(meta);
+
+  const summary = el('div');
+  summary.append(el('p', null, '要解决的问题：' + (card.problem_to_solve || '—')));
+  summary.append(el('p', null, '叙事目的：' + (card.narrative_purpose || '—')));
+  box.append(summary);
+
+  const detail = el('details');
+  detail.append(el('summary', null, '展开：机制 · 执行步骤 · 适用与禁忌 · 原文证据'));
+  const block = el('div', 'block');
+  const mech = el('div');
+  mech.append(el('span', 'k', '机制'));
+  mech.append(document.createTextNode(card.mechanism || '—'));
+  block.append(mech);
+  for (const [title, key] of [
+    ['触发条件', 'trigger_conditions'],
+    ['执行步骤', 'execution_steps'],
+    ['适用场景', 'applicable_scenarios'],
+    ['不适用', 'contraindications'],
+    ['常见误用', 'common_misuse'],
+    ['可迁移变体', 'transferable_variants'],
+  ]) {
+    const node = listBlock(title, card[key]);
+    if (node) block.append(node);
+  }
+  if (card.overuse_effect) {
+    const over = el('div');
+    over.append(el('span', 'k', '过度使用'));
+    over.append(document.createTextNode(card.overuse_effect));
+    block.append(over);
+  }
+  const evTitle = el('div');
+  evTitle.append(el('span', 'k', '原文证据'));
+  block.append(evTitle);
+  for (const ev of card.evidence_locations || []) {
+    const item = el('div', 'ev', '「' + ev.quote + '」');
+    item.append(el('small', null, `第 ${ev.chapter_index} 章 · ${ev.chapter_title || ''} · chapter_id=${ev.chapter_id}` + (ev.scene_id ? ` · scene_id=${ev.scene_id}` : '')));
+    block.append(item);
+  }
+  detail.append(block);
+  box.append(detail);
+  return box;
+}
+
+async function load() {
+  const params = new URLSearchParams();
+  const dep = $('department').value, q = $('q').value.trim(), st = $('status').value;
+  if (dep) params.set('department', dep);
+  if (q) params.set('q', q);
+  if (st) params.set('status', st);
+  params.set('limit', '50');
+  $('status').textContent = '读取中…';
+  try {
+    const response = await fetch(`${api}/technique-cards?${params}`);
+    if (!response.ok) throw new Error(`请求失败 (${response.status})`);
+    const cards = await response.json();
+    const list = $('list');
+    list.replaceChildren();
+    for (const card of cards) list.append(renderCard(card));
+    if (!cards.length) list.append(el('div', 'empty', '没有匹配的技法卡。'));
+    $('status').textContent = `共 ${cards.length} 张卡片`;
+  } catch (e) {
+    $('status').textContent = e.message;
+  }
+}
+
+let timer = null;
+$('q').oninput = () => { clearTimeout(timer); timer = setTimeout(load, 250); };
+$('department').onchange = load;
+$('status').onchange = load;
+load();
+</script>
+</body>
+</html>

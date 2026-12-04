@@ -1,0 +1,3 @@
+sql/fixtures/public-books/postgres.sql text eol=lf
+sql/fixtures/public-books/qdrant/*.jsonl text eol=lf
+sql/fixtures/public-books/manifest.json text eol=lf

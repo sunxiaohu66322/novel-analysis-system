@@ -1,0 +1,54 @@
+{
+  "format": "novel-rag-public-fixture-v1",
+  "books": [
+    {
+      "id": 10,
+      "title": "马之途",
+      "version": 3,
+      "scenes": 9,
+      "selected_points": 8,
+      "collection": "scenes_book_10_v3",
+      "file": "qdrant/scenes_book_10_v3.jsonl",
+      "sha256": "b8c1c19cf728dfdc27eb4cb88cdeb3ba0b0340a81183022ff3cb33eb3c8ab5ea"
+    },
+    {
+      "id": 43,
+      "title": "备用联系人",
+      "version": 2,
+      "scenes": 88,
+      "selected_points": 54,
+      "collection": "scenes_book_43_v2",
+      "file": "qdrant/scenes_book_43_v2.jsonl",
+      "sha256": "151b85aa55a39bcd827964ada9a1e25555cb1c8dc5cff110f4e4da395192a795"
+    },
+    {
+      "id": 44,
+      "title": "切勿操之过急",
+      "version": 2,
+      "scenes": 129,
+      "selected_points": 89,
+      "collection": "scenes_book_44_v2",
+      "file": "qdrant/scenes_book_44_v2.jsonl",
+      "sha256": "226b54664f044ecc4f88768d3dff6020a8342fd8440d5b7625c3a4117d3de823"
+    }
+  ],
+  "excluded": [
+    "annotation_cache",
+    "reference_evaluation_cache",
+    "embedding_cache",
+    "query_parsing_cache",
+    "index_jobs",
+    "source_files"
+  ],
+  "postgres": {
+    "file": "postgres.sql",
+    "sha256": "29186516cc165b8610f5663702acd15df759ef24b69887fe2907cd6c9381e054",
+    "rows": {
+      "books": 3,
+      "chapters": 245,
+      "scenes": 226,
+      "token_map": 22195,
+      "tag_vocab": 53
+    }
+  }
+}

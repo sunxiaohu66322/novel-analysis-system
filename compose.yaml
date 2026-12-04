@@ -1,0 +1,86 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-novel_rag}
+      POSTGRES_USER: ${POSTGRES_USER:-rag}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  qdrant:
+    image: qdrant/qdrant:v1.19.1
+    volumes:
+      - qdrant_data:/qdrant/storage
+    ports:
+      - "127.0.0.1:6333:6333"
+    restart: unless-stopped
+
+  migrate:
+    build: .
+    env_file: .env
+    environment: &app_environment
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-novel_rag}
+      POSTGRES_USER: ${POSTGRES_USER:-rag}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      QDRANT_URL: http://qdrant:6333
+      OLLAMA_URL: http://192.168.0.101:11434
+      BOOK_SOURCE_DIR: /app/data/books
+      ALLOWED_SOURCE_ROOTS: /app/data/books
+      DATA_BOOKS_DIR: /app/data/books
+      DATA_CONVERTED_DIR: /app/data/converted
+    volumes:
+      - ./data/books:/app/data/books
+      - ./data/converted:/app/data/converted
+      - ./.env:/app/.env:ro
+    extra_hosts:
+      - "host.docker.internal:172.30.192.1"
+    dns:
+      - 223.5.5.5
+      - 192.168.0.1
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: >-
+      sh -c "python -m app.db.migrate migrations/001_init.sql &&
+             python -m app.db.migrate migrations/002_tag_vocab_aliases.sql &&
+             python -m app.db.migrate migrations/003_reference_evaluation.sql &&
+             python -m app.db.migrate migrations/004_query_parsing_cache.sql &&
+             python -m app.db.migrate migrations/005_scene_split_cache.sql &&
+             python -m app.db.migrate migrations/006_scene_quality_screen.sql &&
+             python -m app.db.migrate migrations/007_index_job_queue.sql"
+
+  app:
+    build: .
+    env_file: .env
+    environment: *app_environment
+    volumes:
+      - ./data/books:/app/data/books
+      - ./data/converted:/app/data/converted
+      - ./.env:/app/.env:ro
+      - ./sql/fixtures:/app/sql/fixtures:ro
+    extra_hosts:
+      - "host.docker.internal:172.30.192.1"
+    dns:
+      - 223.5.5.5
+      - 192.168.0.1
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      qdrant:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  qdrant_data:

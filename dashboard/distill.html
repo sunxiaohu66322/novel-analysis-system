@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>全书蒸馏 · 小说分析系统</title>
+<style>
+  :root{--paper:#f7f6f2;--white:#fcfbf8;--ink:#25231f;--quiet:#777168;--line:#ded9cf;--red:#ab432f;--green:#557459;--serif:"Noto Serif SC","Source Han Serif SC",SimSun,serif;--sans:"Microsoft YaHei","Segoe UI",sans-serif}
+  *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.7 var(--sans)}
+  button,input,select{font:inherit}button{cursor:pointer}
+  header{border-bottom:1px solid var(--line);background:var(--white)}.head{max-width:1180px;margin:auto;padding:20px 28px;display:flex;align-items:end;gap:16px;flex-wrap:wrap}
+  .mark{width:36px;height:36px;background:var(--red);color:#fff;display:grid;place-items:center;font:24px var(--serif);border-radius:3px}
+  .brand{font:700 22px var(--serif);letter-spacing:.06em}.subtitle{color:var(--quiet);font-size:12px}
+  .bar{margin-left:auto;display:flex;gap:10px;align-items:end}
+  .field{display:grid;gap:4px;color:var(--quiet);font-size:12px}
+  .field select{border:1px solid var(--line);background:#fff;padding:7px 10px;color:var(--ink);min-width:190px}
+  main{max-width:1180px;margin:auto;padding:22px 28px 70px}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+  .primary{background:var(--red);color:#fff;border:0;padding:9px 20px;font-weight:700}
+  .primary:disabled{opacity:.5;cursor:default}
+  .plain{border:1px solid var(--line);background:#fff;padding:8px 14px}
+  .status{min-height:24px;color:var(--quiet);font-size:13px}
+  .status.error{color:var(--red)}
+  .bar-outer{height:8px;background:#e9e3d8;border:1px solid var(--line)}
+  .bar-inner{height:100%;background:var(--red);width:0;transition:width .4s}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:16px 0}
+  .card{border:1px solid var(--line);background:var(--white);padding:12px 14px}
+  .card b{display:block;font:700 22px var(--serif)}.card span{font-size:12px;color:var(--quiet)}
+  .report{border:1px solid var(--line);background:var(--white);padding:26px 30px;margin-top:18px}
+  .report h1{font:700 26px var(--serif);margin:0 0 6px}
+  .report h2{font:700 19px var(--serif);margin:26px 0 8px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+  .report h3{font:700 16px var(--serif);margin:18px 0 6px}
+  .report table{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0}
+  .report th,.report td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+  .report th{color:var(--quiet);font-weight:500}
+  .report pre{background:#f4f1eb;border:1px solid var(--line);padding:12px;overflow:auto;font:12px/1.6 Consolas,monospace;white-space:pre-wrap}
+  .report blockquote{margin:0;color:var(--quiet);font-size:13px;border-left:3px solid var(--line);padding-left:12px}
+  .report ul{padding-left:22px}.report li{margin:3px 0}
+  .hidden{display:none!important}
+  .hint{font-size:12px;color:var(--quiet);margin:6px 0 0}
+</style>
+</head>
+<body>
+<header><div class="head">
+  <div class="mark">蒸</div>
+  <div><div class="brand">全书蒸馏</div><div class="subtitle">把整本小说拆成：文风指纹 · 人物网 · 结构曲线 · 技法清单 · 写作配方</div></div>
+  <div class="bar">
+    <label class="field">书籍<select id="book"></select></label>
+    <button id="start" class="primary" type="button">开始蒸馏</button>
+    <a class="plain" href="/dashboard" style="text-decoration:none;color:inherit">返回观察台</a>
+  </div>
+</div></header>
+<main>
+  <div class="row"><div id="status" class="status">选择一本书后开始。</div></div>
+  <div class="row hidden" id="progress-row">
+    <div style="flex:1;min-width:240px"><div class="bar-outer"><div id="bar" class="bar-inner"></div></div></div>
+    <span id="stage" class="status"></span>
+  </div>
+  <div class="cards" id="cards"></div>
+  <div class="row hidden" id="download-row">
+    <a id="download" class="plain" href="#" style="text-decoration:none;color:inherit">下载 Markdown 报告</a>
+    <span class="hint" id="meta"></span>
+  </div>
+  <article id="report" class="report hidden"></article>
+</main>
+<script>
+const api = '/api/v1';
+const $ = (id) => document.getElementById(id);
+let pollTimer = null;
+
+function setStatus(text, error) {
+  $('status').textContent = text;
+  $('status').classList.toggle('error', !!error);
+}
+
+async function getJson(url, options) {
+  const response = await fetch(api + url, options);
+  let body = null;
+  try { body = await response.json(); } catch (e) {}
+  if (!response.ok) {
+    const detail = body && body.detail;
+    throw new Error(typeof detail === 'string' ? detail : `请求失败 (${response.status})`);
+  }
+  return body;
+}
+
+function card(label, value) {
+  const box = document.createElement('div');
+  box.className = 'card';
+  const b = document.createElement('b');
+  b.textContent = value;
+  const s = document.createElement('span');
+  s.textContent = label;
+  box.append(b, s);
+  return box;
+}
+
+function renderCards(data) {
+  const fp = (data.fingerprint || {}).metrics || {};
+  const book = fp.book || {};
+  const sentence = fp.sentence || {};
+  const dialogue = fp.dialogue || {};
+  const cards = $('cards');
+  cards.replaceChildren();
+  if (!book.chapters) return;
+  cards.append(
+    card('章节', book.chapters),
+    card('字数', book.chars),
+    card('平均句长', (sentence.avg_len || 0) + ' 字'),
+    card('对话占比', Math.round((dialogue.ratio || 0) * 100) + '%'),
+    card('入选场景', book.selected_scenes || 0),
+  );
+}
+
+function inline(text) {
+  return text
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>');
+}
+
+function renderMarkdown(markdown) {
+  const lines = markdown.split('\n');
+  const out = [];
+  let inCode = false, inTable = false;
+
+  const closeTable = () => { if (inTable) { out.push('</table>'); inTable = false; } };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim().startsWith('```')) {
+      closeTable();
+      out.push(inCode ? '</pre>' : '<pre>');
+      inCode = !inCode;
+      continue;
+    }
+    if (inCode) { out.push(inline(line)); continue; }
+    if (/^\s*\|/.test(line)) {
+      const cells = line.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+      if (cells.every((c) => /^:?-{2,}:?$/.test(c))) { continue; }
+      if (!inTable) { out.push('<table>'); inTable = true; }
+      const tag = (i + 1 < lines.length && /^\s*\|/.test(lines[i - 1] || '')) ? 'td' : 'td';
+      out.push('<tr>' + cells.map((c) => `<${tag}>${inline(c)}</${tag}>`).join('') + '</tr>');
+      continue;
+    }
+    closeTable();
+    if (/^#\s/.test(line)) { out.push(`<h1>${inline(line.replace(/^#\s/, ''))}</h1>`); continue; }
+    if (/^##\s/.test(line)) { out.push(`<h2>${inline(line.replace(/^##\s/, ''))}</h2>`); continue; }
+    if (/^###\s/.test(line)) { out.push(`<h3>${inline(line.replace(/^###\s/, ''))}</h3>`); continue; }
+    if (/^>\s?/.test(line)) { out.push(`<blockquote>${inline(line.replace(/^>\s?/, ''))}</blockquote>`); continue; }
+    if (/^\s*-\s+/.test(line)) { out.push(`<li>${inline(line.replace(/^\s*-\s+/, ''))}</li>`); continue; }
+    if (/^\s*\d+\.\s+/.test(line)) { out.push(`<li>${inline(line.replace(/^\s*\d+\.\s+/, ''))}</li>`); continue; }
+    if (!line.trim()) { continue; }
+    out.push(`<p>${inline(line)}</p>`);
+  }
+  closeTable();
+  if (inCode) out.push('</pre>');
+  return out.join('\n');
+}
+
+function renderResult(data) {
+  renderCards(data);
+  const ready = data.status === 'ready' && data.report_md;
+  $('report').classList.toggle('hidden', !ready);
+  $('download-row').classList.toggle('hidden', !ready);
+  if (ready) {
+    $('report').innerHTML = renderMarkdown(data.report_md);
+    $('download').href = `${api}/books/${$('book').value}/distillation/report.md`;
+    $('meta').textContent = `模型 ${data.model || '-'} · 完成于 ${new Date(data.updated_at).toLocaleString()}`;
+  }
+  if (data.status === 'failed') {
+    setStatus(`蒸馏失败：${data.error_message || '未知错误'}`, true);
+  }
+}
+
+function stopPolling() { if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; } }
+
+function poll(bookId) {
+  stopPolling();
+  pollTimer = setTimeout(async () => {
+    try {
+      const data = await getJson(`/books/${bookId}/distillation`);
+      renderResult(data);
+      if (data.status === 'running' || data.status === 'pending') {
+        const total = data.progress_total || 1;
+        $('progress-row').classList.remove('hidden');
+        $('bar').style.width = Math.min(100, Math.round((data.progress_current || 0) * 100 / total)) + '%';
+        $('stage').textContent = `${data.stage || ''} · ${data.progress_current || 0}/${data.progress_total || 0}`;
+        setStatus('蒸馏进行中，可以关掉页面，后台会继续跑。');
+        poll(bookId);
+      } else if (data.status === 'ready') {
+        $('progress-row').classList.add('hidden');
+        setStatus('蒸馏完成。');
+        $('start').disabled = false;
+      } else {
+        $('start').disabled = false;
+      }
+    } catch (e) {
+      if (String(e.message).includes('404')) {
+        $('start').disabled = false;
+        setStatus('这本书还没有蒸馏结果，点“开始蒸馏”。');
+      } else {
+        setStatus(e.message, true);
+        $('start').disabled = false;
+      }
+    }
+  }, 2000);
+}
+
+async function loadBooks() {
+  const books = await getJson('/books');
+  const select = $('book');
+  select.replaceChildren();
+  // ready books first: distillation needs chapter text
+  books.sort((a, b) => (a.status === 'ready' ? 0 : 1) - (b.status === 'ready' ? 0 : 1) || a.id - b.id);
+  for (const book of books) {
+    const option = document.createElement('option');
+    option.value = book.id;
+    option.textContent = `${book.title} · #${book.id}（${book.status}）`;
+    select.append(option);
+  }
+  if (!books.length) {
+    setStatus('还没有书籍，先回观察台上传一本。', true);
+    $('start').disabled = true;
+  }
+}
+
+async function refresh(bookId) {
+  try {
+    const data = await getJson(`/books/${bookId}/distillation`);
+    renderResult(data);
+    if (data.status === 'running' || data.status === 'pending') { poll(bookId); }
+    else if (data.status === 'ready') setStatus('蒸馏完成。');
+  } catch (e) {
+    $('report').classList.add('hidden');
+    $('download-row').classList.add('hidden');
+    $('cards').replaceChildren();
+    setStatus('这本书还没有蒸馏结果，点“开始蒸馏”。');
+  }
+}
+
+$('start').onclick = async () => {
+  const bookId = $('book').value;
+  if (!bookId) return;
+  $('start').disabled = true;
+  setStatus('正在启动蒸馏…');
+  try {
+    const result = await getJson(`/books/${bookId}/distill`, { method: 'POST' });
+    setStatus(`已启动：${result.chapters} 章，模型 ${result.model}。`);
+    $('progress-row').classList.remove('hidden');
+    $('bar').style.width = '0%';
+    poll(bookId);
+  } catch (e) {
+    setStatus(e.message, true);
+    $('start').disabled = false;
+  }
+};
+
+$('book').onchange = () => { stopPolling(); refresh($('book').value); };
+
+(async () => {
+  try {
+    await loadBooks();
+    if ($('book').value) await refresh($('book').value);
+  } catch (e) {
+    setStatus(e.message, true);
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Runtime data
+data/books/*
+!data/books/.gitkeep
+data/converted/*
+!data/converted/.gitkeep
+data/logs/
+app/data/tag_vocab/*
+!app/data/tag_vocab/.gitkeep
+!app/data/tag_vocab/*.json
+
+# Test and tooling caches
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Browser profiles and screenshots generated while validating the demo
+demo/shots/
+
+# 本定制版追加：不发布任何小说原文与生成的报告
+tests/*.txt
+reports/distillation-*.md
+reports/technique-migration-*.md
+reports/ab-c-reveal.md
+reports/V2-deep-*.md
+*.bak-*
+操作面板.md

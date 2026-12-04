@@ -92,3 +92,4 @@ DISTILL_LLM_API_KEY=
 - 单章超过 `DISTILL_MAX_INPUT_CHARS` 会被首/中/尾采样，长章中段细节可能丢失；需要全文可调大该值。
 - 人物识别靠 LLM 从章级档案聚合，不读全文，极小配角可能漏。
 - 目前只处理已有 `chapters` 文本的书（先完成索引）。
+<!-- autopublish check: watcher picks up source changes and pushes -->

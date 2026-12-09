@@ -32,7 +32,7 @@ class ReferenceEvaluation(BaseModel):
 class SceneAnnotation(BaseModel):
     """Validated, model-generated annotation for exactly one scene."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")  # 模型偶发回中文键名（如「文风」），一个多余键不该让整个场景永久失败
 
     summary: str = Field(min_length=1, max_length=500)
     style_summary: str = Field(min_length=1, max_length=500)

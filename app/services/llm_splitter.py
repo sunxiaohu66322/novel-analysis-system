@@ -99,11 +99,19 @@ class LLMSceneSplitter:
         if cached is not None:
             decision = SceneBoundaryDecision.model_validate(cached["output_json"])
         else:
-            decision = self.llm_client.request_typed(
-                system_prompt=scene_prompt.SYSTEM_PROMPT,
-                user_prompt=user_prompt,
-                response_model=SceneBoundaryDecision,
-            )
+            try:
+                decision = self.llm_client.request_typed(
+                    system_prompt=scene_prompt.SYSTEM_PROMPT,
+                    user_prompt=user_prompt,
+                    response_model=SceneBoundaryDecision,
+                    max_tokens=256,
+                )
+            except Exception as exc:  # noqa: BLE001 - 退化到整窗一个场景
+                logger.warning(
+                    "scene split LLM failed, fallback to one scene per window",
+                    extra={"error": str(exc)[:200], "paragraphs": len(window)},
+                )
+                decision = SceneBoundaryDecision(boundaries=[])
             if self.repository is not None and input_hash is not None:
                 self.repository.put_scene_split_cache(
                     input_hash=input_hash,
@@ -154,11 +162,15 @@ class LLMSceneSplitter:
         if cached is not None:
             decision = CrossChapterDecision.model_validate(cached["output_json"])
         else:
-            decision = self.llm_client.request_typed(
-                system_prompt=scene_prompt.CROSS_CHAPTER_SYSTEM_PROMPT,
-                user_prompt=user_prompt,
-                response_model=CrossChapterDecision,
-            )
+            try:
+                decision = self.llm_client.request_typed(
+                    system_prompt=scene_prompt.CROSS_CHAPTER_SYSTEM_PROMPT,
+                    user_prompt=user_prompt,
+                    response_model=CrossChapterDecision,
+                    max_tokens=16,
+                )
+            except Exception:  # noqa: BLE001 - 判不了就当作不连续
+                decision = CrossChapterDecision(same_scene=False)
             if self.repository is not None and input_hash is not None:
                 self.repository.put_scene_split_cache(
                     input_hash=input_hash,

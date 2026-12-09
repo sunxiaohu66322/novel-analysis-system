@@ -45,15 +45,79 @@
   .ref-card .small{color:var(--quiet)}
   details.assemble-raw{margin-top:16px}
   details.assemble-raw pre{max-height:360px;overflow:auto;border:1px solid var(--line);background:#f4f1eb;padding:12px;font:12px/1.6 Consolas,"Microsoft YaHei",monospace;white-space:pre-wrap}
+  .sysbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 18px 0;font-size:12px}
+  .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--white);padding:3px 9px;border-radius:999px}
+  .chip b{font-weight:600}
+  .dot{width:7px;height:7px;border-radius:50%;background:#b9b3a8;display:inline-block}
+  .dot.ok{background:#3f8f5c}.dot.bad{background:#c0392b}.dot.warn{background:#c98a1b}
+  .chip.mono{font-family:Consolas,"Microsoft YaHei",monospace}
+  .steprail{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 18px;font-size:12px}
+  .steprail span{border:1px solid var(--line);background:var(--white);padding:4px 10px;border-radius:999px;color:var(--quiet)}
+  .steprail span.now{background:var(--red);color:#fff;border-color:var(--red)}
+.pbar{position:relative;height:10px;background:#ece8df;border-radius:999px;overflow:hidden}
+.pbar>#progress-bar{height:100%;width:0;background:linear-gradient(90deg,#ab432f,#c98a1b);transition:width .4s}
+.pbar>#progress-indeterminate{position:absolute;inset:0;background:repeating-linear-gradient(45deg,#e5dfd3 0 12px,#f3efe6 12px 24px);animation:pbpulse 1.2s linear infinite}
+@keyframes pbpulse{0%{opacity:.45}50%{opacity:1}100%{opacity:.45}}
+#library-table{width:100%;border-collapse:collapse;background:var(--white);border:1px solid var(--line)}
+#library-table th,#library-table td{border-bottom:1px solid var(--line);padding:9px 10px;font-size:13px;text-align:left;vertical-align:top}
+#library-table th{background:#f4f1ea;font:700 13px var(--serif);white-space:nowrap}
+#library-table tr:hover td{background:#faf7f1}
+.danger{border:1px solid #d7a69b;background:#fbefed;color:#ab432f;padding:5px 10px}
+
+.plist{display:grid;gap:6px;margin-top:2px}
+.prow{display:grid;grid-template-columns:minmax(120px,230px) minmax(0,1fr) max-content;gap:9px;align-items:center;font-size:12px}
+.prow .pname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#25231f}
+.prow .pname b{font-weight:700}
+.prow .pname i{font-style:normal;color:#8a8478;font-size:11px}
+.pbar-mini{position:relative;height:9px;background:#e9e3d8;border:1px solid #d8d0c2;overflow:hidden}
+.pbar-mini>span{position:absolute;left:0;top:0;bottom:0;background:#b8342a;width:0;transition:width .5s}
+.pbar-mini.q>span{background:repeating-linear-gradient(135deg,#d9a58c,#d9a58c 6px,#efe0d6 6px,#efe0d6 12px)}
+.pbar-mini.done>span{background:#5d7a55}
+.prow .pmeta{font-size:11.5px;color:#6b665c;white-space:nowrap;font-variant-numeric:tabular-nums}
+.prow.stalled .pmeta{color:#b8342a;font-weight:700}
+.prow .pbadge{display:inline-block;padding:0 5px;border:1px solid #d8d0c2;background:#f7f4ed;font-size:10.5px;margin-right:4px;color:#6b665c}
 </style>
 </head>
 <body>
-<header><div class="head"><div class="mark">笔</div><div><div class="brand">小说分析系统</div><div class="subtitle">从场景入库到检索命中，逐条看见依据</div></div><div class="selectors"><label class="field">书籍<select id="book"></select></label><label class="field">索引版本<select id="version"></select></label></div></div></header>
-<main><nav class="nav"><button id="tab-observe" class="active">索引观察</button><button id="tab-search">检索实验</button><button id="tab-assemble">写作参考</button><button id="tab-import">导入书籍</button><a href="/distill" target="_blank" rel="noopener" style="text-decoration:none"><button type="button">全书蒸馏</button></a></nav><div id="status" class="status" role="status"></div>
-<section id="observe"><h1 id="book-title">选择一本书</h1><p class="lead">查看入选场景、归档场景与索引是否一致。</p><div id="summary" class="summary"></div><div class="work"><section class="panel"><div class="panel-head"><h2>场景目录</h2><select id="filter" aria-label="筛选场景"><option value="">全部</option><option value="selected">入选</option><option value="archived">归档</option><option value="discarded">剔除</option><option value="evaluation_failed">评估失败</option></select></div><div id="scene-list" class="scene-list"></div><div class="controls"><button id="prev">上一页</button><span id="page" class="small"></span><button id="next">下一页</button></div></section><section class="panel"><div class="panel-head"><h2 id="scene-title">选择一个场景</h2><span id="scene-position" class="small"></span></div><div id="scene-detail" class="small">左侧选定场景后，在这里阅读原文及标注。</div></section><aside class="panel"><div class="side-block"><h3>标签分布</h3><div id="tags" class="tally"></div></div><div class="side-block"><h3>相近场景</h3><div id="similar" class="tally small">选择入选场景后显示</div></div><div class="side-block"><h3>版本对照</h3><div id="compare" class="small">选择另一版本后显示</div></div><div class="side-block"><h3>最近索引阶段</h3><div id="jobs" class="tally small"></div></div></aside></div><div class="plot"><div class="plot-head"><div><h2>向量星图</h2><div class="small">同一书籍、同一版本内的二维投影；坐标不可跨版本比较</div></div><select id="vector"><option value="text-dense">原文向量</option><option value="meta-dense">风格向量</option><option value="summary-dense">摘要向量</option></select></div><svg id="sky" viewBox="0 0 900 300" role="img" aria-label="场景向量二维投影"></svg><div id="plot-note" class="small"></div></div></section>
+<header><div class="head"><div class="mark">笔</div><div><div class="brand">小说分析系统</div><div class="subtitle">导入 → 索引 → 蒸馏 → 研究，按顺序走</div></div><div class="selectors"><label class="field">书籍<select id="book"></select></label><label class="field">索引版本<select id="version"></select></label></div></div>
+<div id="sysbar" class="sysbar" role="status" aria-live="polite"><span class="chip"><span class="dot"></span>正在读取模型状态…</span></div>
+<div id="bases-row" style="padding:6px 18px 0;font-size:12px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+  <span style="color:#6b665c">底座控制：</span>
+  <span id="bases" style="display:inline-flex;gap:8px;flex-wrap:wrap;align-items:center"><span>读取中…</span></span>
+  <span id="be-msg" style="color:#c98a1b"></span>
+  <span style="margin-left:auto;display:inline-flex;gap:6px;align-items:center;color:#6b665c">页面大小
+    <button class="plain" type="button" id="zoom-out" style="font-size:12px;padding:2px 8px">A−</button>
+    <b id="zoom-value">100%</b>
+    <button class="plain" type="button" id="zoom-in" style="font-size:12px;padding:2px 8px">A+</button>
+  </span>
+</div></header>
+<main><nav class="nav"><button id="tab-import" class="active">① 导入书籍</button><button id="tab-observe">② 索引观察</button><a href="/distill" target="_blank" rel="noopener" style="text-decoration:none"><button type="button">③ 全书蒸馏</button></a><a href="/cards" target="_blank" rel="noopener" style="text-decoration:none"><button type="button">④ 技法卡</button></a><a href="/longform" target="_blank" rel="noopener" style="text-decoration:none"><button type="button">⑦ 长篇分析</button></a><a href="/prompts" target="_blank" rel="noopener" style="text-decoration:none"><button type="button">⑧ 拆书提示词库</button></a><button id="tab-library">资料管理</button><button id="tab-search">⑤ 检索实验</button><button id="tab-assemble">⑥ 写作参考</button></nav><div style="padding:8px 18px 0">
+  <div id="progress-wrap" style="border:1px solid var(--line);background:var(--white);padding:8px 10px;display:grid;gap:6px">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:12.5px">
+      <b id="progress-title" style="font:700 13px var(--serif)">正在读取任务状态…</b>
+      <span id="progress-meta" class="small"></span>
+    </div>
+    <div class="pbar"><div id="progress-bar"></div><div id="progress-indeterminate" class="hidden"></div></div>
+    <div id="progress-rows" class="plist"></div>
+  </div>
+  <div style="margin-top:8px;border:1px solid var(--line);background:var(--white)">
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 10px;border-bottom:1px solid var(--line);font-size:12px;color:#6b665c;gap:8px;flex-wrap:wrap">
+      <span>运行日志 · 每 5 秒刷新 · 已显示 <b id="log-count">0</b> 行 · 右下角可拖拽拉大</span>
+      <span style="display:inline-flex;gap:6px;align-items:center">
+        <select id="log-level" style="font-size:12px;padding:2px 6px"><option value="">全部级别</option><option value="error">error</option><option value="warn">warn</option><option value="info">info</option><option value="debug">debug</option></select>
+        <button class="plain" type="button" id="log-refresh" style="font-size:12px;padding:2px 8px">刷新</button>
+        <button class="plain" type="button" id="log-tall" style="font-size:12px;padding:2px 8px">拉高</button>
+        <button class="plain" type="button" id="log-short" style="font-size:12px;padding:2px 8px">压回</button>
+      </span>
+    </div>
+    <div id="run-log" style="height:150px;min-height:60px;max-height:70vh;resize:vertical;overflow:auto;padding:6px 10px;font:11.5px/1.55 Consolas,'Microsoft YaHei',monospace;white-space:pre-wrap">运行日志加载中…</div>
+  </div>
+</div><div id="status" class="status" role="status"></div>
+<section id="observe" class="hidden"><h1 id="book-title">选择一本书</h1><p class="lead">查看入选场景、归档场景与索引是否一致。</p><div id="summary" class="summary"></div><div class="work"><section class="panel"><div class="panel-head"><h2>场景目录</h2><select id="filter" aria-label="筛选场景"><option value="">全部</option><option value="selected">入选</option><option value="archived">归档</option><option value="discarded">剔除</option><option value="evaluation_failed">评估失败</option></select></div><div id="scene-list" class="scene-list"></div><div class="controls"><button id="prev">上一页</button><span id="page" class="small"></span><button id="next">下一页</button></div></section><section class="panel"><div class="panel-head"><h2 id="scene-title">选择一个场景</h2><span id="scene-position" class="small"></span></div><div id="scene-detail" class="small">左侧选定场景后，在这里阅读原文及标注。</div></section><aside class="panel"><div class="side-block"><h3>标签分布</h3><div id="tags" class="tally"></div></div><div class="side-block"><h3>相近场景</h3><div id="similar" class="tally small">选择入选场景后显示</div></div><div class="side-block"><h3>版本对照</h3><div id="compare" class="small">选择另一版本后显示</div></div><div class="side-block"><h3>最近索引阶段</h3><div id="jobs" class="tally small"></div></div></aside></div><div class="plot"><div class="plot-head"><div><h2>向量星图</h2><div class="small">同一书籍、同一版本内的二维投影；坐标不可跨版本比较</div></div><select id="vector"><option value="text-dense">原文向量</option><option value="meta-dense">风格向量</option><option value="summary-dense">摘要向量</option></select></div><svg id="sky" viewBox="0 0 900 300" role="img" aria-label="场景向量二维投影"></svg><div id="plot-note" class="small"></div></div></section>
+<section id="library" class="hidden"><h1>资料管理</h1><p class="lead">一本书连着它的切分、标注、向量、蒸馏、长篇分析一起删；删之前先看清连带了多少东西。</p><div id="library-summary" class="summary"></div><div id="library-list">读取资料清单…</div></section>
 <section id="search" class="hidden"><h1>检索实验</h1><p class="lead">沿着查询解析、四路召回、书内融合到跨书聚合，查看每一步的结果。</p><div class="search-scope"><label>检索范围<select id="search-mode"><option value="single">当前书籍</option><option value="multi">多书聚合</option></select></label><div id="book-picker" class="book-picker hidden" aria-label="参与聚合的书籍"></div></div><form id="search-form" class="search-form"><textarea id="query" maxlength="2000" placeholder="例如：找一段通过对话逐步揭露真相、结尾有反转的场景" required></textarea><button id="search-submit" class="primary" type="submit">检索范本</button></form><div id="search-progress" class="search-progress hidden" aria-live="polite"><div class="progress-head"><strong id="progress-current">准备检索</strong><span id="progress-meta" class="small"></span></div><div id="progress-rail" class="progress-rail" aria-label="检索阶段"></div><section id="progress-detail" class="progress-detail hidden" aria-live="polite"><div class="progress-detail-head"><h3 id="progress-detail-title"></h3><span id="progress-detail-time" class="small"></span></div><div id="progress-detail-body"></div></section><div id="live-books" class="live-books"></div><details id="progress-log" class="progress-log"><summary>查看详细事件（<span id="progress-count">0</span>）</summary><div id="progress-steps" class="progress-steps"></div></details></div><div id="query-note" class="query-note">结果只来自当前选定的书籍与版本。</div><div id="result-detail" class="result-detail hidden"></div><div id="routes" class="routes"></div><div id="multi-results" class="hidden"></div></section>
 <section id="assemble" class="hidden"><h1>写作参考与提示词</h1><p class="lead">输入写作需求，服务端完成查询改写、多书检索、筛选与拼装，返回可直接使用的提示词与参考原因。</p><div class="search-scope"><span class="small">参与检索的书籍</span><div id="assemble-book-picker" class="book-picker" aria-label="参与写作参考检索的书籍"></div></div><form id="assemble-form" class="assemble-form"><label>写作需求<textarea id="assemble-goal" maxlength="2000" required placeholder="例如：写一段雨夜追杀的紧张场景，冷峻短句，结尾留一个反转"></textarea></label><label>细纲上下文（可选）<textarea id="assemble-outline" maxlength="2000" placeholder="该场景在细纲中的位置、前置事件、人物关系、要达成的剧情作用"></textarea></label><div class="constraint-grid"><label>情绪<input id="assemble-emotion" maxlength="60" placeholder="紧张、压抑"></label><label>句式 / 文风<input id="assemble-style" maxlength="60" placeholder="短句、克制"></label><label>避免<input id="assemble-avoid" maxlength="60" placeholder="大段心理描写"></label><label>提示词预算（字符）<input id="assemble-budget" type="number" min="500" max="50000" value="6000"></label><label>最多参考场景<input id="assemble-max" type="number" min="1" max="12" value="6"></label><label class="assemble-toggle"><input id="assemble-rerank" type="checkbox"> 启用重排（慢，分钟级）</label></div><button id="assemble-submit" class="primary" type="submit">生成提示词</button></form><div id="assemble-progress" class="search-progress hidden" aria-live="polite"><div class="progress-head"><strong id="assemble-current">准备生成</strong><span id="assemble-meta" class="small"></span></div><div id="assemble-rail" class="progress-rail" aria-label="写作参考阶段"></div><details class="progress-log" open><summary>阶段事件（<span id="assemble-event-count">0</span>）</summary><div id="assemble-events" class="progress-steps"></div></details></div><div id="assemble-result" class="hidden"><div id="assemble-summary" class="assemble-summary"></div><section class="prompt-panel"><div class="prompt-head"><h2>组装后的提示词</h2><button id="assemble-copy" class="plain" type="button">复制提示词</button></div><pre id="assemble-prompt" class="prompt-text"></pre></section><div id="assemble-refs" class="assemble-refs"></div><details class="assemble-raw"><summary>查看需求解析、检索与预算详情</summary><pre id="assemble-json"></pre></details></div></section>
-<section id="import" class="hidden"><h1>导入书籍</h1><p class="lead">支持 EPUB、TXT、Markdown。TXT/MD 自动识别编码并转 UTF-8；勾选自动开始后，上传完直接进入切分与索引。</p><div class="import-layout"><section class="import-card"><h2>从本机选择文件</h2><p>支持 EPUB、TXT 和 Markdown。TXT/MD 会自动识别并转为 UTF-8；Markdown 按小说规则解析。</p><form id="upload-form" class="upload-form"><input id="upload-file" class="file-input" name="file" type="file" accept=".epub,.txt,.md" aria-label="选择书籍文件"><label id="upload-dropzone" class="upload-dropzone" for="upload-file" tabindex="0"><span class="file-mark" aria-hidden="true">文</span><strong id="upload-file-name">将书稿拖到这里</strong><span class="pick-file">或点击选择文件</span><small id="upload-file-meta">EPUB · TXT · MD，自动转 UTF-8</small></label><label>书名<input id="upload-title" name="title" type="text" maxlength="300" required></label><label>作者（可选）<input id="upload-author" name="author" type="text" maxlength="300"></label><label class="assemble-toggle"><input id="upload-auto" type="checkbox" checked> 上传后自动开始小说索引</label><button id="upload-submit" class="primary" type="submit">上传并登记</button></form><p id="upload-note" class="import-result" role="status">TXT/MD 会自动识别 GBK / GB18030 / BIG5 / UTF-16 并转为 UTF-8；勾选后上传完直接开始索引。</p></section><section class="import-card"><h2>索引进度</h2><div class="import-pick"><label>查看书籍<select id="import-book"></select></label><button id="import-refresh" class="plain" type="button">刷新</button></div><div id="import-overview" class="import-overview">尚无已登记书籍。</div><div class="import-actions"><button id="import-start" type="button">开始小说索引</button></div><div id="import-rail" class="import-rail" aria-label="书籍索引阶段"></div><div id="import-detail" class="import-detail hidden" aria-live="polite"></div><div id="import-result" class="import-result"></div></section></div></section>
+<section id="import"><h1>① 导入书籍</h1><div class="steprail"><span class="now">1 导入</span><span>2 切分</span><span>3 评估与标注</span><span>4 向量化</span><span>5 索引就绪</span><span>6 全书蒸馏</span><span>7 亲密戏研究</span></div><div id="active-strip" class="small" style="margin:8px 0 4px;padding:10px 12px;border:1px solid var(--line);background:var(--white);white-space:pre-wrap">正在读取任务状态…</div><p class="lead">支持 EPUB、TXT、Markdown。TXT/MD 自动识别编码并转 UTF-8；勾选自动开始后，上传完直接进入切分与索引。</p><div class="import-layout"><section class="import-card"><h2>从本机选择文件</h2><p>支持 EPUB、TXT 和 Markdown。TXT/MD 会自动识别并转为 UTF-8；Markdown 按小说规则解析。</p><form id="upload-form" class="upload-form"><input id="upload-file" class="file-input" name="file" type="file" accept=".epub,.txt,.md" aria-label="选择书籍文件"><label id="upload-dropzone" class="upload-dropzone" for="upload-file" tabindex="0"><span class="file-mark" aria-hidden="true">文</span><strong id="upload-file-name">将书稿拖到这里</strong><span class="pick-file">或点击选择文件</span><small id="upload-file-meta">EPUB · TXT · MD，自动转 UTF-8</small></label><label>书名<input id="upload-title" name="title" type="text" maxlength="300" required></label><label>作者（可选）<input id="upload-author" name="author" type="text" maxlength="300"></label><label class="assemble-toggle"><input id="upload-auto" type="checkbox" checked> 上传后自动开始小说索引</label><button id="upload-submit" class="primary" type="submit">上传并登记</button></form><p id="upload-note" class="import-result" role="status">TXT/MD 会自动识别 GBK / GB18030 / BIG5 / UTF-16 并转为 UTF-8；勾选后上传完直接开始索引。</p></section><section class="import-card"><h2>索引进度</h2><div class="import-pick"><label>查看书籍<select id="import-book"></select></label><button id="import-refresh" class="plain" type="button">刷新</button></div><div id="import-overview" class="import-overview">尚无已登记书籍。</div><div class="import-actions"><button id="import-start" type="button">开始小说索引</button></div><div id="import-rail" class="import-rail" aria-label="书籍索引阶段"></div><div id="import-detail" class="import-detail hidden" aria-live="polite"></div><div id="import-result" class="import-result"></div></section></div></section>
 </main>
 <dialog id="type-dialog" class="type-dialog" aria-labelledby="type-dialog-title"><h2 id="type-dialog-title">选择素材类型</h2><p id="type-dialog-book"></p><div class="type-choices"><button id="choose-novel" type="button"><strong>小说</strong><small>开始章节与场景切分、评估、标注和索引</small></button><button id="choose-excerpt" type="button"><strong>自己的摘抄</strong><small>个人素材库正在开发</small></button></div><div id="type-notice" class="import-notice" role="status"></div><button id="type-close" class="plain" type="button">稍后选择</button></dialog>
 <dialog id="duplicate-dialog" class="type-dialog duplicate-dialog" aria-labelledby="duplicate-dialog-title"><h2 id="duplicate-dialog-title">这本书已登记</h2><p id="duplicate-description"></p><div id="duplicate-notice" class="import-notice" role="status"></div><div class="duplicate-actions"><button id="duplicate-cancel" class="plain" type="button">取消</button><button id="duplicate-confirm" class="primary" type="button">生成下一版本</button></div></dialog>
@@ -235,10 +299,269 @@ function chooseUploadFile(file){
 async function submitUpload(newVersion=false){const file=state.uploadFile;if(!file){$('upload-note').textContent='请先选择或拖入书籍文件。';return}const button=$('upload-submit'),confirm=$('duplicate-confirm');button.disabled=true;confirm.disabled=true;$('upload-note').textContent=`正在上传 ${file.name}…`;try{const form=new FormData($('upload-form'));form.set('file',file,file.name);if(newVersion){form.set('duplicate_action','new_version');form.set('duplicate_book_id',String(state.pendingDuplicate.book_id))}const response=await fetch(api+'/books/upload',{method:'POST',body:form});const body=await response.json();if(response.status===409&&body?.detail?.code==='duplicate_book'&&!newVersion){state.pendingDuplicate=body.detail;$('duplicate-description').textContent=`《${body.detail.title}》已有 v${body.detail.current_version}。取消会保留现状；生成 V${body.detail.next_version} 会按当前规则重新切分和索引，旧版本仍可查看。`;$('duplicate-confirm').textContent=`生成 V${body.detail.next_version}`;$('duplicate-notice').textContent='';$('upload-note').textContent='发现已登记的书籍，等待确认是否生成新版本。';$('duplicate-dialog').showModal();return}if(!response.ok)throw Error(typeof body?.detail==='string'?body.detail:`上传失败 (${response.status})`);state.importBook=body.book_id;await loadBooks(body.book_id);await loadImportProgress(body.book_id);if(newVersion){$('duplicate-dialog').close();state.pendingDuplicate=null;await startNovelIndex(body.book_id)}else if($('upload-auto').checked){$('upload-note').textContent=`已登记 ${file.name}，正在自动开始小说索引…`;await startNovelIndex(body.book_id)}else{$('upload-note').textContent=`已登记 ${file.name}，请选择素材类型。`;$('type-dialog-book').textContent=`${$('upload-title').value.trim()} · 书籍 #${body.book_id}`;$('type-notice').textContent='';$('type-dialog').showModal()}}catch(e){const message=`上传失败：${e.message}`;$('upload-note').textContent=message;if(newVersion)$('duplicate-notice').textContent=message}finally{button.disabled=false;confirm.disabled=false}}
 function uploadBook(event){event.preventDefault();submitUpload()}
 $('book').onchange=async()=>{state.book=Number($('book').value);await loadVersions()};$('version').onchange=async()=>{state.version=Number($('version').value);state.offset=0;await loadObserve()};$('filter').onchange=()=>{state.offset=0;loadScenes()};$('prev').onclick=()=>{state.offset=Math.max(0,state.offset-50);loadScenes()};$('next').onclick=()=>{state.offset+=50;loadScenes()};$('vector').onchange=loadProjection;$('search-mode').onchange=()=>{$('book-picker').classList.toggle('hidden',$('search-mode').value!=='multi');$('query-note').textContent=$('search-mode').value==='multi'?'选中至少两本书，查看书内召回和跨书聚合。':'结果只来自当前选定的书籍与版本。'};$('search-form').onsubmit=runSearch;
-for(const name of ['observe','search','assemble','import'])$('tab-'+name).onclick=()=>{for(const tab of ['observe','search','assemble','import']){$('tab-'+tab).classList.toggle('active',tab===name);$(tab).classList.toggle('hidden',tab!==name)}if(name==='import')loadImportProgress();if(name==='assemble')renderAssemblePicker()};
+for(const name of ['observe','search','assemble','import','library'])$('tab-'+name).onclick=()=>{for(const tab of ['observe','search','assemble','import','library']){$('tab-'+tab).classList.toggle('active',tab===name);$(tab).classList.toggle('hidden',tab!==name)}if(name==='import')loadImportProgress();if(name==='assemble')renderAssemblePicker();if(name==='library')loadLibrary()};
 $('assemble-form').onsubmit=runAssemble;
 $('assemble-copy').onclick=async()=>{const text=$('assemble-prompt').textContent;try{await navigator.clipboard.writeText(text);status('提示词已复制')}catch{const range=document.createRange();range.selectNodeContents($('assemble-prompt'));const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);status('已选中提示词，请按 Ctrl+C 复制',true)}};
 $('upload-file').onchange=()=>chooseUploadFile($('upload-file').files[0]);$('upload-form').onsubmit=uploadBook;const dropzone=$('upload-dropzone');dropzone.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();$('upload-file').click()}};dropzone.ondragover=event=>{event.preventDefault();event.dataTransfer.dropEffect='copy';dropzone.classList.add('drag-over')};dropzone.ondragleave=()=>dropzone.classList.remove('drag-over');dropzone.ondrop=event=>{event.preventDefault();dropzone.classList.remove('drag-over');if(event.dataTransfer.files.length!==1){$('upload-note').textContent='每次只能上传一本书，请只拖入一个文件。';return}chooseUploadFile(event.dataTransfer.files[0])};$('duplicate-cancel').onclick=()=>{$('duplicate-dialog').close();state.pendingDuplicate=null;$('upload-note').textContent='已取消，原有版本未改变。'};$('duplicate-confirm').onclick=()=>submitUpload(true);$('duplicate-dialog').onclose=()=>{if(!$('duplicate-confirm').disabled)state.pendingDuplicate=null};$('import-book').onchange=()=>{state.importSelectedPhase=null;loadImportProgress(Number($('import-book').value))};$('import-refresh').onclick=()=>loadImportProgress();$('import-start').onclick=()=>startNovelIndex();$('choose-novel').onclick=()=>{const book=state.books.find(item=>item.id===state.importBook);if(book?.status==='ready'){$('type-notice').textContent='这本书已完成索引，可在“索引观察”查看。';return}startNovelIndex()};$('choose-excerpt').onclick=()=>$('type-notice').textContent='个人摘抄导入正在开发。文件已登记，尚未启动小说解析。';$('type-close').onclick=()=>$('type-dialog').close();
+function sysChip(label,value,level){const chip=node('span',undefined,'chip');chip.append(node('span',undefined,'dot'+(level?' '+level:'')),node('b',label+':'));chip.append(document.createTextNode(' '+value));return chip}
+let LOG_STICK=true;
+async function loadRunLog(){
+  const box=$('run-log');if(!box)return;
+  try{
+    const lvl=$('log-level')?$('log-level').value:'';
+    const d=await get('/logs/recent?limit=400'+(lvl?('&level='+encodeURIComponent(lvl)):''));
+    if(!d.logs.length){box.textContent='暂无日志。点「开始小说索引」后这里会出现每个阶段和每次模型调用。';if($('log-count'))$('log-count').textContent='0';return}
+    const color={error:'#c0392b',warn:'#c98a1b',info:'#3f8f5c',debug:'#8a8578'};
+    box.innerHTML=d.logs.slice().reverse().map(l=>{
+      const _d=new Date(l.created_at||0);const t=isNaN(_d)?'--:--':_d.toLocaleTimeString('zh-CN',{hour12:false});
+      const b=l.book_id?('#'+l.book_id+' '):'';
+      const dt=l.detail&&Object.keys(l.detail).length?(' '+JSON.stringify(l.detail).slice(0,200)):'';
+      return `<div style="color:${color[l.level]||'#333'}">[${t}] ${b}${l.stage||'-'} · ${l.message}${dt}</div>`;
+    }).join('');
+    if($('log-count'))$('log-count').textContent=d.logs.length;
+    if(LOG_STICK)box.scrollTop=box.scrollHeight;
+  }catch(e){box.textContent='日志读取失败：'+e.message}
+}
+
+
+const BASE_ORDER=['chat','embed','image','asr','video','other'];
+async function loadBackends(){
+  const host=$('bases');if(!host)return;
+  try{
+    const s=await get('/system/backend/status');
+    const bases=(s.bases||[]).slice().sort((a,b)=>BASE_ORDER.indexOf(a.role)-BASE_ORDER.indexOf(b.role));
+    host.replaceChildren(...bases.map(b=>{
+      const wrap=node('span');
+      wrap.style.cssText='display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--white);padding:3px 8px;border-radius:999px';
+      const on=!!b.running;
+      const st=node('span',on?('运行中'+(b.ctx?(' · '+Math.round(b.ctx/1024)+'K'):'')):'未运行');
+      st.style.color=on?'#2e7d4f':'#c0392b';
+      wrap.append(node('span',undefined,'dot '+(on?'ok':'bad')),node('b',b.label+':'),document.createTextNode(' '),st);
+      if(b.port)wrap.append(node('span',' · :'+b.port));
+      for(const act of (b.actions||[])){
+        const btn=node('button',act==='stop'?'停止':act==='restart'?'重启':'启动');
+        btn.type='button';btn.className='plain';btn.style.cssText='font-size:11.5px;padding:1px 7px';
+        btn.onclick=()=>controlBase(b.key,act);
+        wrap.append(btn);
+      }
+      return wrap;
+    }));
+    if(s.error)$('be-msg').textContent=s.error;
+  }catch(e){host.textContent='底座状态读取失败：'+e.message}
+}
+async function controlBase(be,act){
+  $('be-msg').textContent=`正在${act==='start'?'启动':'停止'} ${be}…（冷启动可能要几分钟，页面照常用）`;
+  try{
+    const d=await (await fetch(api+'/system/backend/'+be+'/'+act,{method:'POST'})).json();
+    $('be-msg').textContent=d.message||d.error||'已提交';
+    await loadBackends();
+  }catch(e){$('be-msg').textContent='操作失败：'+e.message}
+}
+const STAGE_LABEL={prepare:'准备/转码',split:'切分章节与场景',screen:'质量全筛',evaluate:'参考价值评估',annotate:'深度标注',embed:'向量化',store:'写入向量库',sync:'一致性校验',distill:'全书蒸馏',intimacy:'亲密戏研究','longform:split':'长篇·切分批','longform:l1':'长篇·L1 摘要','longform:l2':'长篇·L2 汇总','longform:l3':'长篇·L3 收口','longform:export':'长篇·导出','longform:paused':'长篇·已暂停'};
+function fmtSec(v){if(v===null||v===undefined)return '—';const n=Number(v);if(!isFinite(n))return '—';if(n<60)return Math.round(n)+'s';if(n<3600)return Math.floor(n/60)+'m'+Math.round(n%60)+'s';return Math.floor(n/3600)+'h'+Math.round((n%3600)/60)+'m'}
+async function loadActive(){
+  const title=$('progress-title'),meta=$('progress-meta'),bar=$('progress-bar'),ind=$('progress-indeterminate'),strip=$('active-strip');
+  if(!title)return;
+  try{
+    const d=await get('/pipeline/active');
+    const cur=d.current;
+    if(cur){
+      title.textContent=`#${cur.book_id} ${cur.title} · ${STAGE_LABEL[cur.stage]||cur.stage||'处理中'}`;
+      const bits=[`${cur.done||0}/${cur.total||0} ${cur.kind==='longform'?'批':'条'}`];
+      if(cur.failed)bits.push('失败 '+cur.failed+' 批');
+      if(cur.status==='paused')bits.push('已暂停（点长篇分析页「重试失败批次」）');
+      if(cur.percent!=null)bits.push(cur.percent.toFixed(1)+'%');
+      if(cur.elapsed_seconds!=null)bits.push('已跑 '+fmtSec(cur.elapsed_seconds));
+      if(cur.heartbeat_ago!=null)bits.push(cur.heartbeat_ago>120?('心跳停了 '+fmtSec(cur.heartbeat_ago)+'（可能卡住）'):('心跳 '+fmtSec(cur.heartbeat_ago)+'前'));
+      meta.textContent=bits.join(' · ');
+      const pct=cur.percent==null?null:Math.max(0,Math.min(100,cur.percent));
+      if(pct==null){bar.style.width='100%';bar.style.opacity='.25';ind.classList.remove('hidden')}
+      else{bar.style.width=pct+'%';bar.style.opacity='1';ind.classList.add('hidden')}
+    }else{
+      title.textContent='当前没有正在跑的任务';
+      const waiting=d.books.filter(b=>['processing','pending','indexing','queued'].includes(b.status));
+      meta.textContent=waiting.length?('排队：'+waiting.map(b=>'#'+b.id+' '+b.title).join('、')):'全部空闲';
+      bar.style.width='0%';bar.style.opacity='1';ind.classList.add('hidden');
+    }
+    if(strip)strip.textContent=d.books.length?d.books.map(b=>{const p=b.job_stage?(` · ${b.job_stage} ${b.job_done||0}/${b.job_total||0}`):'';return `#${b.id} ${b.title} — ${b.status}${p}${b.pipeline_note?(' · '+b.pipeline_note):''}`}).join('\n'):'尚无书籍。上传一本开始。';
+  }catch(e){title.textContent='任务状态读取失败：'+e.message}
+}
+async function loadSystemStatus(){
+  const bar=$('sysbar');if(!bar)return;
+  try{
+    const s=await get('/system/status');
+    const b=s.base||{},l=s.llm||{},q=s.queue||{},d=s.dependencies||{};
+    const parts=[];
+    parts.push(sysChip('主模型',b.reachable?(b.label||'已连接')+(b.state?(' · '+b.state):''):'连不上',b.reachable?'ok':'bad'));
+    parts.push(sysChip('底座',b.service?(b.service+(b.max_context?(' · '+Math.round(b.max_context/1024)+'K'):'')):'未知',b.service?'ok':'bad'));
+    parts.push(sysChip('队列',q.locked?`${q.owner||'?'}${q.age_seconds?` · ${Math.round(q.age_seconds)}s`:''}`:'空闲',q.locked?'warn':'ok'));
+    parts.push(sysChip('Postgres',(d.postgres||{}).status||'?',(d.postgres||{}).status==='ok'?'ok':'bad'));
+    parts.push(sysChip('Qdrant',(d.qdrant||{}).status||'?',(d.qdrant||{}).status==='ok'?'ok':'bad'));
+    parts.push(sysChip('关思考',l.disable_thinking?'开':'关',l.disable_thinking?'ok':'warn'));
+    bar.replaceChildren(...parts);
+  }catch(e){bar.replaceChildren(sysChip('模型状态','读取失败：'+e.message,'bad'))}
+}
+
+
+loadRunLog();setInterval(loadRunLog,5000);
+loadActive();setInterval(loadActive,5000);
+loadBackends();setInterval(loadBackends,6000);
+const logRefreshBtn=$('log-refresh');if(logRefreshBtn)logRefreshBtn.onclick=loadRunLog;
 loadBooks();
+
+const DERIVED_LABEL={scenes:'场景',chapters:'章节',index_jobs:'索引任务',run_logs:'运行日志',book_distillations:'蒸馏',intimacy_profiles:'亲密戏研究',longform_runs:'长篇分析',token_map:'Token 图',technique_cards:'技法卡'};
+async function loadLibrary(){
+  const host=$('library-list');if(!host)return;
+  host.textContent='读取资料清单…';
+  try{
+    const d=await get('/library/books');
+    if(!d.books.length){host.textContent='还没有任何书。';return}
+    const table=document.createElement('table');table.id='library-table';
+    const thead=document.createElement('thead');
+    thead.innerHTML='<tr><th>#</th><th>书名</th><th>状态 / 版本</th><th>规模</th><th>连带资料</th><th>向量点</th><th>占用</th><th>操作</th></tr>';
+    table.append(thead);
+    const tbody=document.createElement('tbody');
+    for(const b of d.books){
+      const tr=document.createElement('tr');
+      const counts=Object.entries(b.counts||{}).filter(([,v])=>v>0).map(([k,v])=>`${DERIVED_LABEL[k]||k} ${v}`).join('、')||'—';
+      tr.innerHTML=`<td>${b.id}</td><td><b>${b.title}</b><br><span class="small">${b.author||''} ${b.source_format||''}</span></td><td>${b.status} · v${b.current_version||0}</td><td>${b.total_chapters||0} 章 / ${b.total_scenes||0} 场景</td><td class="small">${counts}</td><td>${b.points||0}</td><td>${((b.bytes||0)/1024).toFixed(0)} KB</td><td></td>`;
+      const cell=tr.children[7];
+      const del=document.createElement('button');del.className='danger';del.textContent='连书带资料全删';
+      del.onclick=()=>deleteBook(b,true);
+      const keep=document.createElement('button');keep.className='plain';keep.textContent='删资料留源文件';
+      keep.onclick=()=>deleteBook(b,false);
+      cell.append(del,document.createTextNode(' '),keep);
+      tbody.append(tr);
+    }
+    table.append(tbody);
+    host.replaceChildren(table);
+    const total=d.books.reduce((a,b)=>a+(b.bytes||0),0);
+    const pts=d.books.reduce((a,b)=>a+(b.points||0),0);
+    if($('library-summary'))$('library-summary').innerHTML=`<div class="metric"><b>${d.count}</b><span>本数</span></div><div class="metric"><b>${pts}</b><span>向量点合计</span></div><div class="metric"><b>${(total/1024/1024).toFixed(1)}</b><span>文件 MB</span></div>`;
+  }catch(e){host.textContent='资料清单读取失败：'+e.message}
+}
+async function deleteBook(b,purgeFiles){
+  const counts=Object.entries(b.counts||{}).filter(([,v])=>v>0).map(([k,v])=>`${DERIVED_LABEL[k]||k} ${v}`).join('、')||'（无派生数据）';
+  const cols=(b.qdrant||[]).map(q=>q.name).join('、')||'（无）';
+  if(!confirm(`确定删除《${b.title}》？\n\n连带删除：${counts}\n向量集合：${cols}\n${purgeFiles?'源文件与转换稿也会删除。':'源文件与转换稿保留。'}\n\n此操作不可撤销。`))return;
+  try{
+    const r=await fetch(api+'/library/books/'+b.id+'?purge_files='+(purgeFiles?'true':'false'),{method:'DELETE'});
+    const d=await r.json();
+    if(!r.ok)throw Error(d.detail||('HTTP '+r.status));
+    status(`已删除《${d.title}》· 集合 ${(d.collections||[]).length} 个 · 文件 ${(d.files||[]).length} 个`);
+    await loadLibrary();await loadBooks();
+  }catch(e){status('删除失败：'+e.message,true)}
+}
+(function(){
+  let z=Number(localStorage.getItem('dash-zoom')||100);
+  const apply=v=>{z=Math.max(70,Math.min(160,v));document.documentElement.style.zoom=z/100;localStorage.setItem('dash-zoom',String(z));if($('zoom-value'))$('zoom-value').textContent=z+'%'};
+  if($('zoom-in'))$('zoom-in').onclick=()=>apply(z+10);
+  if($('zoom-out'))$('zoom-out').onclick=()=>apply(z-10);
+  apply(z);
+})();
+if($('log-level'))$('log-level').onchange=()=>loadRunLog();
+if($('log-tall'))$('log-tall').onclick=()=>{const b=$('run-log');b.style.height=(Math.min(window.innerHeight*0.75,b.offsetHeight+200))+'px'};
+if($('log-short'))$('log-short').onclick=()=>{const b=$('run-log');b.style.height='150px'};
+if($('run-log'))$('run-log').onscroll=()=>{const b=$('run-log');LOG_STICK=(b.scrollHeight-b.scrollTop-b.clientHeight)<28};
+
+/* ===== 真实进度 ===== */
+var LIVE_URL = location.protocol+'//'+location.hostname+':8010/live';
+var P_STAGES = {prepare:'准备/转码',split:'切分章节',screen:'质量全筛',evaluate:'参考价值评估',
+  annotate:'深度标注',embed:'向量化',store:'写入向量库',sync:'一致性校验'};
+function pesc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function pFmtSec(s){if(s==null||isNaN(s))return '';s=Math.max(0,Math.round(s));
+  if(s<60)return s+'s';var m=Math.floor(s/60),h=Math.floor(m/60);
+  if(h>0)return h+'h'+String(m%60).padStart(2,'0')+'m';
+  return m+'m'+String(s%60).padStart(2,'0')+'s';}
+function pRow(o){
+  var known=o.total>0, pct=known?Math.min(100,o.done*100/o.total):100;
+  var cls='pbar-mini'+(known?'':' q')+(o.doneFlag?' done':'');
+  var right=known?(o.done+'/'+o.total+' · '+(pct<10?pct.toFixed(1):Math.round(pct))+'%'):'进行中';
+  return '<div class="prow'+(o.stalled?' stalled':'')+'">'
+    +'<div class="pname">'+(o.badge?'<span class="pbadge">'+pesc(o.badge)+'</span>':'')
+    +'<b>'+pesc(o.label)+'</b>'+(o.sub?' <i>'+pesc(o.sub)+'</i>':'')+'</div>'
+    +'<div class="'+cls+'"><span style="width:'+pct+'%"></span></div>'
+    +'<div class="pmeta">'+pesc(right)
+    +(o.eta?' · 余 '+pFmtSec(o.eta):'')+(o.extra?' · '+pesc(o.extra):'')+'</div></div>';
+}
+function setLegacyProgress(show){
+  // 旧条 = 标题行 + 那根 .pbar；新条接管后就不再显示，避免两个百分比打架
+  var t=document.getElementById('progress-title');
+  if(t&&t.parentElement)t.parentElement.style.display=show?'':'none';
+  var wrap=document.getElementById('progress-wrap');
+  var bar=wrap?wrap.querySelector(':scope > .pbar'):null;
+  if(bar)bar.style.display=show?'':'none';
+}
+
+async function loadLiveProgress(){
+  var box=document.getElementById('progress-rows');
+  if(!box)return;
+  var d;
+  try{ d=await (await fetch(LIVE_URL,{cache:'no-store'})).json(); }
+  catch(e){ setLegacyProgress(true);
+    box.innerHTML='<div class="prow"><div class="pname"><b>进度服务未响应</b></div>'
+    +'<div class="pbar-mini q"><span style="width:100%"></span></div><div class="pmeta">看 WSL /tmp/progress_proxy.log</div></div>'; return; }
+
+  var blocks=[];
+
+  // ---- 索引流水线：每本书一组，组内分阶段 ----
+  (d.books||[]).forEach(function(b){
+    if(!b.stage&&!b.job_status)return;
+    var st=b.stages||{}, a=st.annotate||{}, e=st.embed||{}, se=st.select||{};
+    var lines=[];
+    var stage=b.stage||'';
+    // 只显示到当前阶段为止，已完成的一行带绿色
+    lines.push(pRow({label:'场景切分',done:se.total||0,total:se.total||0,
+      badge:'',doneFlag:(se.total||0)>0&&stage!=='split'}));
+    lines.push(pRow({label:'质量筛+评估',done:se.done||0,total:se.total||0,
+      badge:'',doneFlag:stage!=='evaluate'&&stage!=='screen'&&(se.done||0)>0}));
+    lines.push(pRow({label:'深度标注',done:a.done||0,total:a.total||0,
+      badge:stage==='annotate'?'进行中':'',
+      extra:(a.failed?'失败'+a.failed:'')+(a.pending?' 待'+(a.pending):''),
+      eta:stage==='annotate'?b.eta_seconds:null,
+      doneFlag:stage!=='annotate'&&(a.total||0)>0&&(a.done||0)>=(a.total||0)}));
+    lines.push(pRow({label:'向量化',done:e.done||0,total:e.total||0,
+      badge:['embed','store','sync'].indexOf(stage)>=0?'进行中':'',
+      doneFlag:['embed','store','sync'].indexOf(stage)<0&&(e.total||0)>0&&(e.done||0)>=(e.total||0)}));
+
+    blocks.push('<div class="pgroup">#'+b.id+' '+pesc((b.title||'').slice(0,30))
+      +(b.job_status?' · '+pesc(b.job_status):'')
+      +(b.elapsed_seconds?' · 已跑'+pFmtSec(b.elapsed_seconds):'')
+      +(b.note?' · <span style="color:#8a8478">'+pesc(b.note)+'</span>':'')
+      +'</div>'+lines.join(''));
+  });
+
+  // ---- 长篇分析 ----
+  var lfLines=[];
+  (d.longform||[]).forEach(function(l){
+    if(l.status==='ready')return;
+    var bad=l.idle_seconds!=null&&l.idle_seconds>900;
+    lfLines.push(pRow({label:'#'+l.book_id+' '+(l.title||'').slice(0,22),
+      badge:'长篇·'+(l.stage||''),done:l.done||0,total:l.total||0,
+      extra:(l.failed?'失败批'+l.failed+' ':'')+(bad?'已停'+pFmtSec(l.idle_seconds):'运行中'),
+      eta:null,stalled:bad,
+      doneFlag:l.total>0&&l.done>=l.total}));
+  });
+  if(lfLines.length)blocks.push('<div class="pgroup">长篇分析</div>'+lfLines.join(''));
+
+  // ---- 全书蒸馏 ----
+  var dsLines=[];
+  (d.distill||[]).forEach(function(x){
+    if(x.status==='ready')return;
+    dsLines.push(pRow({label:'#'+x.book_id+' '+(x.title||'').slice(0,22),
+      badge:'蒸馏'+(x.stage?'·'+x.stage:''),done:x.done||0,total:x.total||0,
+      extra:x.status==='failed'?'失败':'',
+      doneFlag:x.total>0&&x.done>=x.total}));
+  });
+  if(dsLines.length)blocks.push('<div class="pgroup">全书蒸馏</div>'+dsLines.join(''));
+
+  // 新数据可用 → 收起旧的单条进度条（它读 done_items，annotate 阶段恒为 0）
+  setLegacyProgress(false);
+  box.innerHTML=blocks.length?blocks.join('')
+    :'<div class="prow"><div class="pname"><b style="font-weight:400;color:#8a8478">暂无运行中的任务</b></div>'
+     +'<div class="pbar-mini"><span style="width:0"></span></div><div class="pmeta"></div></div>';
+}
+loadLiveProgress();setInterval(loadLiveProgress,3000);
 </script>
 </body></html>

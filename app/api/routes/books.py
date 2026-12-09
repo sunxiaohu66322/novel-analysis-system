@@ -21,6 +21,8 @@ from app.config import Settings
 from app.db.postgres import PostgresRepository
 from app.utils.epub import sha256_file
 from app.utils.errors import SourceValidationError, StorageError
+from sqlalchemy import text
+
 from app.utils.text_encoding import TextEncodingError, transcode_text_file
 
 logger = logging.getLogger(__name__)
@@ -97,6 +99,24 @@ def _validate_uploaded_epub(path: Path) -> None:
         raise SourceValidationError("上传文件不是有效的 EPUB") from exc
 
 
+def _set_auto_pipeline(repository: PostgresRepository, book_id: int, value: str) -> None:
+    """把上传时勾选的"自动跑完整条流水线"落到 books.auto_pipeline。"""
+
+    enabled = str(value).strip().lower() not in {"0", "false", "off", "no", ""}
+    try:
+        with repository.engine.begin() as connection:
+            connection.execute(
+                text(
+                    "update books set auto_pipeline = :enabled, "
+                    "pipeline_note = case when :enabled then '等待自动流水线接管' else pipeline_note end "
+                    "where id = :book_id"
+                ),
+                {"enabled": enabled, "book_id": book_id},
+            )
+    except Exception:  # noqa: BLE001 - 标记失败不该让上传失败
+        logger.warning("set_auto_pipeline_failed", extra={"book_id": book_id})
+
+
 @router.post(
     "/upload", response_model=AddBookResponse, response_model_exclude_none=True,
     status_code=status.HTTP_201_CREATED,
@@ -107,6 +127,7 @@ async def upload_book(
     author: str = Form("", max_length=300),
     duplicate_action: str = Form("reject"),
     duplicate_book_id: int | None = Form(None),
+    auto_pipeline: str = Form("true"),
     settings: Settings = Depends(get_app_settings),
     repository: PostgresRepository = Depends(get_repository),
 ) -> AddBookResponse:
@@ -191,6 +212,7 @@ async def upload_book(
                 except StorageError as exc:
                     raise HTTPException(409, str(exc)) from exc
                 registered = True
+            _set_auto_pipeline(repository, book_id, auto_pipeline)
             return AddBookResponse(
                 book_id=book_id, status=str(existing["status"]),
                 source_format=source_format, created=False,
@@ -216,6 +238,7 @@ async def upload_book(
                 "current_version": int(existing["current_version"] or 0),
                 "next_version": int(existing["current_version"] or 0) + 1,
             })
+        _set_auto_pipeline(repository, book_id, auto_pipeline)
         return AddBookResponse(
             book_id=book_id, status="pending",
             source_format=source_format, created=True,
@@ -274,6 +297,7 @@ def add_new_book(
         source_format=source_format,
         source_sha256=source_sha256,
     )
+    _set_auto_pipeline(repository, book_id, auto_pipeline)
     return AddBookResponse(
         book_id=book_id,
         status="pending",
@@ -384,3 +408,20 @@ def list_jobs(
     repository: PostgresRepository = Depends(get_repository),
 ) -> list[dict[str, Any]]:
     return [dict(row) for row in repository.list_jobs(book_id)]
+
+
+@router.get("/{book_id}/logs")
+def list_run_logs(
+    book_id: int,
+    limit: int = 200,
+    level: str | None = None,
+    repository: PostgresRepository = Depends(get_repository),
+) -> dict[str, Any]:
+    """这本书的阶段 / 模型调用日志，最近的在前。"""
+
+    from app.services import run_log
+
+    rows = run_log.list_logs(repository.engine, book_id=book_id, level=level, limit=limit)
+    return {"book_id": book_id, "count": len(rows), "logs": rows}
+
+

@@ -1,0 +1,12 @@
+#!/bin/bash
+echo "=== scenes 状态字段 ==="
+docker exec novel-rag-postgres-1 psql -U rag -d novel_rag -c "select column_name,data_type from information_schema.columns where table_name='scenes' and column_name in ('reference_status','evaluate_status','evaluation_status','annotate_status','index_status','quality_status') order by column_name;"
+echo ""
+echo "=== book7 各状态分布（验证进度算法）==="
+docker exec novel-rag-postgres-1 psql -U rag -d novel_rag -c "select reference_status, annotate_status, index_status, count(*) from scenes where book_id=7 group by 1,2,3 order by 4 desc limit 15;"
+echo ""
+echo "=== book_distillations ==="
+docker exec novel-rag-postgres-1 psql -U rag -d novel_rag -c "select book_id,status,left(coalesce(error,''),50) from book_distillations order by id desc limit 6;"
+echo ""
+echo "=== books 表相关列 ==="
+docker exec novel-rag-postgres-1 psql -U rag -d novel_rag -c "select column_name from information_schema.columns where table_name='books' order by ordinal_position;"

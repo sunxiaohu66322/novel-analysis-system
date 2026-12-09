@@ -749,11 +749,14 @@ class PostgresRepository:
                 next_id += 1
 
             if new_rows:
-                connection.execute(
-                    pg_insert(token_map)
-                    .values(new_rows)
-                    .on_conflict_do_nothing()
-                )
+                # PostgreSQL 单条语句最多 65535 个参数；长篇小说的词表动辄数万条，
+                # 必须分批写入，否则会报 "number of parameters must be between 0 and 65535"。
+                for start in range(0, len(new_rows), 5000):
+                    connection.execute(
+                        pg_insert(token_map)
+                        .values(new_rows[start:start + 5000])
+                        .on_conflict_do_nothing()
+                    )
 
             updates = [
                 {
@@ -765,13 +768,14 @@ class PostgresRepository:
                 for token, freq in token_doc_freq.items()
             ]
             if updates:
-                statement = pg_insert(token_map).values(updates)
-                connection.execute(
-                    statement.on_conflict_do_update(
-                        constraint="pk_token_map",
-                        set_={"doc_freq": statement.excluded.doc_freq},
+                for start in range(0, len(updates), 5000):
+                    statement = pg_insert(token_map).values(updates[start:start + 5000])
+                    connection.execute(
+                        statement.on_conflict_do_update(
+                            constraint="pk_token_map",
+                            set_={"doc_freq": statement.excluded.doc_freq},
+                        )
                     )
-                )
         return mapping
 
     def get_token_doc_freq(self, book_id: int) -> dict[str, int]:

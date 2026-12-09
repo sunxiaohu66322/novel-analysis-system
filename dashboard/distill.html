@@ -38,6 +38,13 @@
   .report ul{padding-left:22px}.report li{margin:3px 0}
   .hidden{display:none!important}
   .hint{font-size:12px;color:var(--quiet);margin:6px 0 0}
+
+.lp-mini{position:relative;height:8px;background:#e9e3d8;border:1px solid #d8d0c2;overflow:hidden}
+.lp-mini>span{position:absolute;left:0;top:0;bottom:0;background:#b8342a;width:0;transition:width .5s}
+.lp-mini.q>span{background:repeating-linear-gradient(135deg,#d9a58c,#d9a58c 6px,#efe0d6 6px,#efe0d6 12px)}
+.lp-row{margin:8px 0}
+.lp-head{display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;gap:10px}
+.lp-head span:last-child{color:#6b665c;font-variant-numeric:tabular-nums;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -49,12 +56,32 @@
     <button id="start" class="primary" type="button">开始蒸馏</button>
     <a class="plain" href="/dashboard" style="text-decoration:none;color:inherit">返回观察台</a>
   </div>
-</div></header>
+</div>
+<div id="sysbar" style="padding:8px 18px 0;font-size:12px;color:#6b665c">正在读取模型状态…</div>
+<nav style="display:flex;gap:6px;flex-wrap:wrap;padding:10px 18px 0">
+  <a href="/dashboard" style="text-decoration:none"><button type="button" class="plain">① 导入书籍</button></a>
+  <a href="/dashboard" style="text-decoration:none"><button type="button" class="plain">② 索引观察</button></a>
+  <button type="button" class="primary" disabled style="cursor:default">③ 全书蒸馏</button>
+  <a href="/cards" style="text-decoration:none"><button type="button" class="plain">④ 技法卡</button></a>
+  <a href="/dashboard" style="text-decoration:none"><button type="button" class="plain">⑤ 检索实验</button></a>
+  <a href="/dashboard" style="text-decoration:none"><button type="button" class="plain">⑥ 写作参考</button></a>
+</nav>
+</header>
 <main>
+<div id="live-list" style="margin:0 0 12px;padding:10px 12px;border:1px solid #d8d0c2;background:#fff"></div>
   <div class="row"><div id="status" class="status">选择一本书后开始。</div></div>
-  <div class="row hidden" id="progress-row">
-    <div style="flex:1;min-width:240px"><div class="bar-outer"><div id="bar" class="bar-inner"></div></div></div>
-    <span id="stage" class="status"></span>
+  <div class="row" id="progress-row" style="display:none;flex-direction:column;align-items:stretch;gap:8px">
+    <div style="display:flex;align-items:center;gap:12px">
+      <div style="flex:1;min-width:240px"><div class="bar-outer"><div id="bar" class="bar-inner"></div></div></div>
+      <span id="stage" class="status"></span>
+    </div>
+    <div id="progress-note" class="hint" style="color:#6b665c;font-size:12px"></div>
+  </div>
+  <div class="row" id="bg-note" style="display:none">
+    <div class="hint" style="font-size:12px;color:#6b665c;border:1px solid var(--line);background:#fff;padding:8px 12px">
+      蒸馏在服务端的后台线程里跑：<b>关掉这个页面它也不会停</b>，重新打开会自动接着显示进度。
+      进度条来自 <code>/api/v1/books/{id}/distillation</code> 的 <code>stage / progress_current / progress_total</code>。
+    </div>
   </div>
   <div class="cards" id="cards"></div>
   <div class="row hidden" id="download-row">
@@ -144,7 +171,9 @@ function renderMarkdown(markdown) {
       continue;
     }
     closeTable();
-    if (/^#\s/.test(line)) { out.push(`<h1>${inline(line.replace(/^#\s/, ''))}</h1>`); continue; }
+    if (/^#\s/.test(line)) { out.push(`<h1>${inline(line.replace(/^#\s/, ''))}</h1>
+
+`); continue; }
     if (/^##\s/.test(line)) { out.push(`<h2>${inline(line.replace(/^##\s/, ''))}</h2>`); continue; }
     if (/^###\s/.test(line)) { out.push(`<h3>${inline(line.replace(/^###\s/, ''))}</h3>`); continue; }
     if (/^>\s?/.test(line)) { out.push(`<blockquote>${inline(line.replace(/^>\s?/, ''))}</blockquote>`); continue; }
@@ -173,6 +202,20 @@ function renderResult(data) {
   }
 }
 
+const STAGE_LABEL = {
+  fingerprint: '① 文风指纹（纯计算，不调模型）',
+  characters: '② 人物与关系',
+  synthesis: '③ 全书综合',
+  done: '完成',
+};
+function stageLabel(stage) {
+  if (!stage) return '排队中';
+  if (stage.startsWith('chapter:')) {
+    return '① 章级档案 · 正在读 ' + stage.split(':')[1];
+  }
+  return STAGE_LABEL[stage] || stage;
+}
+
 function stopPolling() { if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; } }
 
 function poll(bookId) {
@@ -180,17 +223,27 @@ function poll(bookId) {
   pollTimer = setTimeout(async () => {
     try {
       const data = await getJson(`/books/${bookId}/distillation`);
+      try { const b = await getJson(`/books/${bookId}`); if (b && b.pipeline_note) $('progress-note').textContent = '流水线：' + b.pipeline_note; } catch (e) {}
       renderResult(data);
-      if (data.status === 'running' || data.status === 'pending') {
+      const running = data.status === 'running' || data.status === 'pending';
+      $('bg-note').style.display = running ? 'flex' : 'none';
+      if (running) {
         const total = data.progress_total || 1;
-        $('progress-row').classList.remove('hidden');
-        $('bar').style.width = Math.min(100, Math.round((data.progress_current || 0) * 100 / total)) + '%';
-        $('stage').textContent = `${data.stage || ''} · ${data.progress_current || 0}/${data.progress_total || 0}`;
-        setStatus('蒸馏进行中，可以关掉页面，后台会继续跑。');
+        const cur = data.progress_current || 0;
+        $('progress-row').style.display = 'flex';
+        $('bar').style.width = Math.min(100, Math.round(cur * 100 / total)) + '%';
+        $('stage').textContent = `${stageLabel(data.stage)} · ${cur}/${total}`;
+        $('progress-note').textContent =
+          `模型：${data.model || '—'}｜提示词版本：${data.prompt_version || '—'}｜启动于 ${(data.created_at || '').replace('T', ' ').slice(5, 19)}`;
+        setStatus('后台运行中：可以关页面，回来自动接着显示。');
         poll(bookId);
       } else if (data.status === 'ready') {
-        $('progress-row').classList.add('hidden');
-        setStatus('蒸馏完成。');
+        $('progress-row').style.display = 'none';
+        setStatus('蒸馏完成，报告已生成。');
+        $('start').disabled = false;
+      } else if (data.status === 'failed') {
+        $('progress-row').style.display = 'none';
+        setStatus('蒸馏失败：' + (data.error_message || '未知原因'), true);
         $('start').disabled = false;
       } else {
         $('start').disabled = false;
@@ -198,6 +251,7 @@ function poll(bookId) {
     } catch (e) {
       if (String(e.message).includes('404')) {
         $('start').disabled = false;
+        $('progress-row').style.display = 'none';
         setStatus('这本书还没有蒸馏结果，点“开始蒸馏”。');
       } else {
         setStatus(e.message, true);
@@ -258,6 +312,28 @@ $('start').onclick = async () => {
 
 $('book').onchange = () => { stopPolling(); refresh($('book').value); };
 
+async function loadSystemStatus() {
+  const bar = $('sysbar');
+  if (!bar) return;
+  try {
+    const r = await fetch('/api/v1/system/status');
+    const s = await r.json();
+    const b = s.base || {}, l = s.llm || {}, q = s.queue || {};
+    const color = (v) => v ? '#2e7d4f' : '#c0392b';
+    const bits = [
+      `主模型 <b style="color:${color(b.reachable)}">${b.reachable ? ((b.label || l.model_label || '已连接') + (b.state ? ' · ' + b.state : '')) : '连不上'}</b>`,
+      `底座 <b>${b.service || '未知'}${b.max_context ? ' · ' + Math.round(b.max_context / 1024) + 'K' : ''}</b>`,
+      `模型 <b>${l.model_label || (l.model || '未配置').split(':').slice(-2).join(':')}</b>`,
+      `队列 <b>${q.locked ? (q.owner || '占用中') : '空闲'}</b>`,
+      `关思考 <b>${l.disable_thinking ? '开' : '关'}</b>`,
+    ];
+    bar.innerHTML = bits.join(' &nbsp;|&nbsp; ');
+  } catch (e) {
+    bar.textContent = '模型状态读取失败：' + e.message;
+  }
+}
+loadSystemStatus(); setInterval(loadSystemStatus, 15000);
+
 (async () => {
   try {
     await loadBooks();
@@ -266,6 +342,47 @@ $('book').onchange = () => { stopPolling(); refresh($('book').value); };
     setStatus(e.message, true);
   }
 })();
+
+/* ===== 真实进度 ===== */
+var LIVE_URL = location.protocol+'//'+location.hostname+':8010/live';
+function pFmtSec(s){if(s==null||isNaN(s))return '';s=Math.max(0,Math.round(s));
+  if(s<60)return s+'s';var m=Math.floor(s/60),h=Math.floor(m/60);
+  if(h>0)return h+'h'+String(m%60).padStart(2,'0')+'m';
+  return m+'m'+String(s%60).padStart(2,'0')+'s';}
+async function loadLive(){
+  var box=document.getElementById('live-list');
+  if(!box)return;
+  var d;
+  try{ d=await (await fetch(LIVE_URL,{cache:'no-store'})).json(); }
+  catch(e){ box.innerHTML='<div class="small" style="color:#b8342a">进度服务未响应</div>'; return; }
+  var out=[];
+  function push(label,done,total,note,doneFlag){
+    var known=total>0,w=known?Math.min(100,done*100/total):100;
+    out.push('<div class="lp-row"><div class="lp-head"><span>'+label+'</span><span>'
+      +(known?(done+'/'+total+' · '+Math.round(w)+'%'):'进行中')+(note?' · '+note:'')
+      +'</span></div><div class="lp-mini'+(known?'':' q')+'"><span style="width:'+w+'%"></span></div></div>');
+  }
+  (d.books||[]).forEach(function(b){
+    if(!b.stage&&!b.job_status)return;
+    var st=b.stages||{},a=st.annotate||{},e=st.embed||{};
+    push('#'+b.id+' 深度标注',a.done||0,a.total||0,
+      (a.failed?'失败'+a.failed:'')+(b.eta_seconds?' 余'+pFmtSec(b.eta_seconds):''));
+    push('#'+b.id+' 向量化',e.done||0,e.total||0,'');
+  });
+  (d.longform||[]).forEach(function(l){
+    if(l.status==='ready')return;
+    var bad=l.idle_seconds!=null&&l.idle_seconds>900;
+    push('#'+l.book_id+' 长篇分析·'+String(l.stage||''),l.done||0,l.total||0,
+      (l.failed?'失败批'+l.failed+'; ':'')+(bad?'已停'+pFmtSec(l.idle_seconds):'运行中'));
+  });
+  (d.distill||[]).forEach(function(x){
+    if(x.status==='ready')return;
+    push('#'+x.book_id+' 全书蒸馏'+(x.stage?'·'+x.stage:''),x.done||0,x.total||0,
+      x.status==='failed'?'失败':'');
+  });
+  box.innerHTML=out.length?out.join(''):'<div class="small" style="color:#8a8478">当前没有运行中的任务</div>';
+}
+loadLive();setInterval(loadLive,3000);
 </script>
 </body>
 </html>

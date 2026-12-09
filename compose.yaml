@@ -32,7 +32,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-rag}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       QDRANT_URL: http://qdrant:6333
-      OLLAMA_URL: http://192.168.0.101:11434
+      OLLAMA_URL: http://host.docker.internal:11434
       BOOK_SOURCE_DIR: /app/data/books
       ALLOWED_SOURCE_ROOTS: /app/data/books
       DATA_BOOKS_DIR: /app/data/books
@@ -56,7 +56,8 @@ services:
              python -m app.db.migrate migrations/004_query_parsing_cache.sql &&
              python -m app.db.migrate migrations/005_scene_split_cache.sql &&
              python -m app.db.migrate migrations/006_scene_quality_screen.sql &&
-             python -m app.db.migrate migrations/007_index_job_queue.sql"
+             python -m app.db.migrate migrations/007_index_job_queue.sql &&
+             python -m app.db.migrate migrations/013_longform_analysis.sql"
 
   app:
     build: .
@@ -67,6 +68,8 @@ services:
       - ./data/converted:/app/data/converted
       - ./.env:/app/.env:ro
       - ./sql/fixtures:/app/sql/fixtures:ro
+      - ./app:/app/app
+      - ./dashboard:/app/dashboard
     extra_hosts:
       - "host.docker.internal:172.30.192.1"
     dns:

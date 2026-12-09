@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
+import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -15,11 +16,15 @@ from app.db.qdrant import QdrantAdapter
 from app.services.annotator import Annotator
 from app.services.embedder import Embedder
 from app.services.llm_splitter import LLMSceneSplitter
+from app.services.splitter import split_chapters_into_scenes
+from app.services import run_log
 from app.services.reference_evaluator import ReferenceEvaluator
 from app.services.scene_quality import SceneQualityScreener
 from app.services.sparse import build_sparse_vector, collect_doc_frequencies
 from app.services.tagger import TagVocabulary
 from app.utils.epub import CONVERTER_VERSION, convert_with_cache, sha256_file
+from sqlalchemy import text
+
 from app.utils.errors import NovelRagError
 from app.utils.text import clean_text, split_chapters
 from app.utils.text_encoding import read_text_file
@@ -110,11 +115,21 @@ class Indexer:
         progress_done = 0
         progress_total = 0
 
+        run_log.set_context(book_id=book_id, job_id=job_id, stage=stage)
+        run_log.log_event("info", f"阶段开始：{stage}", total_items=total_items,
+                          progress_operation=progress_operation)
+        started = time.monotonic()
+
         def report_progress(done: int, total: int) -> None:
             nonlocal progress_done, progress_total
             progress_done, progress_total = done, total
             self.repository.update_job(
                 job_id, done_items=done, total_items=total,
+            )
+            run_log.log_event(
+                "debug", f"{stage} 进度 {done}/{total}",
+                elapsed_ms=int((time.monotonic() - started) * 1000),
+                done=done, total=total,
             )
 
         try:
@@ -122,6 +137,7 @@ class Indexer:
                 operation(report_progress) if progress_operation else operation()
             )
         except Exception as exc:
+            run_log.log_exception(f"阶段失败：{stage}", exc)
             self.repository.update_job(
                 job_id,
                 status="failed",
@@ -185,6 +201,28 @@ class Indexer:
         # the previous EPUB_CONVERTER_VERSION, so stale TXT is never reused.
         return f"{self.settings.epub_converter_version}.{CONVERTER_VERSION}"
 
+    def _rule_mode(self) -> bool:
+        """rule 模式：切分/筛选/评估/标注全走规则，只有向量化用 Ollama。
+
+        这样一台只有嵌入模型、没有可用大模型的机器也能把索引跑完，
+        代价是场景质量筛选与标注为空（后续可补跑）。
+        """
+
+        return str(getattr(self.settings, "index_llm_mode", "auto")).lower() == "rule"
+
+    def _mark_all_selected(self, book_id: int, version: int) -> int:
+        with self.repository.engine.begin() as connection:
+            result = connection.execute(
+                text(
+                    "update scenes set quality_screen_status = 'passed', "
+                    "reference_status = 'selected', reference_score = 0.5, "
+                    "reference_rule_version = 'rule-mode', annotate_status = 'annotated' "
+                    "where book_id = :book_id and version = :version"
+                ),
+                {"book_id": book_id, "version": version},
+            )
+        return int(result.rowcount or 0)
+
     def _split_and_store(
         self,
         book_id: int,
@@ -197,10 +235,14 @@ class Indexer:
         if not chapter_drafts:
             raise NovelRagError("book contains no readable chapters")
 
-        scene_drafts = LLMSceneSplitter(
-            self.llm_client, settings=self.settings, progress=progress,
-            repository=self.repository,
-        ).split(chapter_drafts)
+        scene_drafts = (
+            split_chapters_into_scenes(chapter_drafts)
+            if self._rule_mode()
+            else LLMSceneSplitter(
+                self.llm_client, settings=self.settings, progress=progress,
+                repository=self.repository,
+            ).split(chapter_drafts)
+        )
         if not scene_drafts:
             raise NovelRagError("book contains no readable scenes")
 
@@ -437,6 +479,9 @@ class Indexer:
                 txt_path = Path(str(converted)) if converted else None
 
             self.repository.update_book(book_id, status="screening")
+            if self._rule_mode():
+                marked = self._mark_all_selected(book_id, version)
+                run_log.log_event("info", f"规则模式：{marked} 个场景直接入选（跳过模型筛选/评估/标注）")
             screener = SceneQualityScreener(
                 repository=self.repository,
                 llm_client=self.llm_client,
@@ -445,7 +490,11 @@ class Indexer:
             screening_stats = self._run_job(
                 book_id,
                 "screen",
-                lambda: screener.screen_book(book_id, version),
+                lambda: (
+                    {"total": len(scene_rows), "kept": len(scene_rows), "rejected": 0, "failed": 0}
+                    if self._rule_mode()
+                    else screener.screen_book(book_id, version)
+                ),
                 total_items=len(scene_rows),
             )
             notify("screen")
@@ -458,7 +507,11 @@ class Indexer:
             evaluation_stats = self._run_job(
                 book_id,
                 "evaluate",
-                lambda: evaluator.evaluate_book(book_id, version),
+                lambda: (
+                    {"selected": len(scene_rows), "archived": 0, "evaluation_failed": 0, "total": len(scene_rows)}
+                    if self._rule_mode()
+                    else evaluator.evaluate_book(book_id, version)
+                ),
                 total_items=len(scene_rows),
             )
             notify("evaluate")
@@ -487,7 +540,11 @@ class Indexer:
             annotation_stats = self._run_job(
                 book_id,
                 "annotate",
-                lambda: annotator.annotate_book(book_id, version),
+                lambda: (
+                    {"annotated": len(scene_rows), "failed": 0}
+                    if self._rule_mode()
+                    else annotator.annotate_book(book_id, version)
+                ),
                 total_items=evaluation_stats["selected"],
             )
             notify("annotate")
@@ -575,3 +632,4 @@ class Indexer:
                 },
             )
             raise
+

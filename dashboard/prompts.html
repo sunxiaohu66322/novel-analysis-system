@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>笔阵 · 拆书提示词库</title>
+<style>
+  :root{--paper:#f7f6f2;--white:#fcfbf8;--ink:#25231f;--quiet:#777168;--line:#ded9cf;--red:#ab432f;--green:#557459;
+    --serif:"Noto Serif SC","Source Han Serif SC",SimSun,serif;--sans:"Microsoft YaHei","Segoe UI",sans-serif}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.65 var(--sans)}
+  header{padding:18px 24px;border-bottom:1px solid var(--line);background:var(--white);display:flex;gap:14px;align-items:baseline}
+  header h1{font:600 20px/1.2 var(--serif);margin:0}
+  header .meta{color:var(--quiet);font-size:13px}
+  header a{margin-left:auto;color:var(--red);text-decoration:none;font-size:13px}
+  main{display:grid;grid-template-columns:240px minmax(0,1fr);gap:18px;padding:18px 24px 48px;max-width:1280px;margin:0 auto}
+  .steps{display:flex;flex-direction:column;gap:6px}
+  .step{text-align:left;border:1px solid var(--line);background:var(--white);border-radius:8px;padding:9px 11px;cursor:pointer}
+  .step b{display:block;font-size:13px;color:var(--quiet);font-weight:500}
+  .step span{font-size:14px}
+  .step.active{border-color:var(--red);box-shadow:0 0 0 1px var(--red) inset}
+  .panel{background:var(--white);border:1px solid var(--line);border-radius:10px;padding:16px 18px;min-width:0}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px}
+  .row label{font-size:13px;color:var(--quiet)}
+  input[type=text]{flex:1 1 260px;min-width:200px;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:#fff}
+  button.act{padding:7px 13px;border:1px solid var(--red);color:var(--red);background:#fff;border-radius:6px;cursor:pointer}
+  button.act:hover{background:#fbf0ed}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 12px}
+  .chip{border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:13px;cursor:pointer;background:#fff}
+  .chip.on{border-color:var(--green);color:var(--green);background:#f2f6f2}
+  .desc{color:var(--quiet);font-size:13px;margin:4px 0 12px}
+  textarea{width:100%;min-height:520px;padding:12px;border:1px solid var(--line);border-radius:8px;font:13px/1.6 "Cascadia Mono",Consolas,monospace;background:#fdfdfb;resize:vertical}
+  .hint{color:var(--quiet);font-size:12px;margin-top:6px}
+  .toast{position:fixed;right:24px;bottom:24px;background:#25231f;color:#fff;padding:8px 14px;border-radius:6px;opacity:0;transition:opacity .18s}
+  .toast.show{opacity:.92}
+  @media (max-width:900px){main{grid-template-columns:1fr}.steps{flex-direction:row;overflow:auto}}
+</style>
+</head>
+<body>
+<header>
+  <h1>拆书提示词库</h1>
+  <span class="meta" id="ver">V6.0 · 与 YTX Hermes 拆书工作台同源</span>
+  <a href="/dashboard">← 回观察台</a>
+</header>
+<main>
+  <aside class="steps" id="steps"></aside>
+  <section class="panel">
+    <div class="row">
+      <label for="title">书名</label>
+      <input id="title" type="text" placeholder="留空则保留占位提示">
+      <button class="act" id="copy">复制全文</button>
+      <button class="act" id="download">下载 .md</button>
+    </div>
+    <div class="desc" id="desc"></div>
+    <div id="picker"></div>
+    <textarea id="prompt" readonly></textarea>
+    <div class="hint">输出契约已附在每份提示词末尾；同一阶段的文件命名、schemaVersion、analysisId 关联规则与 YTX 导入器一致。</div>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+let stages = [], current = null, picked = [];
+
+async function boot(){
+  const data = await (await fetch("/api/v1/prompts/templates")).json();
+  stages = data.stages;
+  $("ver").textContent = data.libraryVersion + " · 与 YTX Hermes 拆书工作台同源";
+  renderSteps();
+  select(stages[0].id);
+}
+function renderSteps(){
+  $("steps").innerHTML = "";
+  for (const stage of stages.slice().sort((a,b)=>a.step-b.step)){
+    const btn = document.createElement("button");
+    btn.className = "step"; btn.dataset.id = stage.id;
+    btn.innerHTML = `<b>第 ${stage.step} 步 · ${stage.mode}</b><span></span>`;
+    btn.querySelector("span").textContent = stage.name;
+    btn.onclick = () => select(stage.id);
+    $("steps").appendChild(btn);
+  }
+}
+function select(id){
+  current = stages.find((s)=>s.id===id);
+  picked = current.options && current.options.length ? [current.options[0]] : [];
+  document.querySelectorAll(".step").forEach((el)=>el.classList.toggle("active", el.dataset.id===id));
+  $("desc").textContent = `输入：${current.input} ｜ 产出：${current.output} ｜ ${current.note}`;
+  renderPicker();
+  refresh();
+}
+function renderPicker(){
+  const box = $("picker"); box.innerHTML = "";
+  if (!current.options || !current.options.length) return;
+  const tip = document.createElement("div");
+  tip.className = "desc"; tip.textContent = current.selectionKind === "methodDimension" ? "选择方法维度（可多选）" : "选择维度/类别（可多选）";
+  const chips = document.createElement("div"); chips.className = "chips";
+  current.options.forEach((opt)=>{
+    const chip = document.createElement("span");
+    chip.className = "chip" + (picked.includes(opt) ? " on" : "");
+    chip.textContent = opt;
+    chip.onclick = () => {
+      picked = picked.includes(opt) ? picked.filter((x)=>x!==opt) : [...picked, opt];
+      chip.classList.toggle("on");
+      refresh();
+    };
+    chips.appendChild(chip);
+  });
+  box.append(tip, chips);
+}
+async function refresh(){
+  const params = new URLSearchParams({ book_title: $("title").value.trim(), selection: picked.join(",") });
+  const data = await (await fetch(`/api/v1/prompts/templates/${current.id}?${params}`)).json();
+  $("prompt").value = data.prompt;
+}
+function toast(text){
+  const el = $("toast"); el.textContent = text; el.classList.add("show");
+  setTimeout(()=>el.classList.remove("show"), 1400);
+}
+$("title").addEventListener("input", refresh);
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("prompt").value); toast("已复制"); }
+  catch { $("prompt").select(); document.execCommand("copy"); toast("已复制"); }
+};
+$("download").onclick = () => {
+  const name = current.name.replace(/[\\/:*?"<>|]/g, "-") + ".md";
+  const blob = new Blob([$("prompt").value], { type: "text/markdown;charset=utf-8" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  URL.revokeObjectURL(a.href);
+};
+boot();
+</script>
+</body>
+</html>

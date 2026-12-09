@@ -23,14 +23,22 @@ _JSON_FIELDS = {
     "contraindications",
     "common_misuse",
     "transferable_variants",
+    "observed_facts",
+    "inferred_effects",
+    "counterexamples",
+    "validation_scope",
 }
+
+_ARRAY_FIELDS = {"scene_types", "source_book_ids"}
 
 _COLUMNS = (
     "id, technique_id, technique_name, target_department, layer, source_book_id, "
     "source_version, evidence_locations, problem_to_solve, narrative_purpose, "
     "trigger_conditions, mechanism, execution_steps, applicable_scenarios, "
     "contraindications, common_misuse, transferable_variants, overuse_effect, "
-    "confidence, validation_status, validation_note, version, created_at, updated_at"
+    "confidence, validation_status, validation_note, version, created_at, updated_at, "
+    "mechanism_id, scene_types, source_type, source_book_ids, source_model, "
+    "prompt_version, inference_confidence"
 )
 
 
@@ -86,15 +94,23 @@ def validate_evidence(engine: Engine, locations: list[dict[str, Any]]) -> list[d
 
 def upsert_card(engine: Engine, card: dict[str, Any]) -> int:
     payload: dict[str, Any] = dict(card)
-    payload["evidence_locations"] = validate_evidence(
-        engine, list(payload.get("evidence_locations") or [])
-    )
+    locations = list(payload.get("evidence_locations") or [])
+    if not locations:
+        # 空证据的卡不是知识，是猜测：一律拒绝
+        raise ValueError("technique card needs at least one evidence location")
+    payload["evidence_locations"] = validate_evidence(engine, locations)
     if not payload.get("validation_status"):
         payload["validation_status"] = "draft"
     if not payload.get("confidence"):
         payload["confidence"] = "observed"
     if not payload.get("layer"):
         payload["layer"] = "mechanism"
+    if not payload.get("source_type"):
+        payload["source_type"] = "manual"
+    if not payload.get("scene_types"):
+        payload["scene_types"] = []
+    if payload.get("source_book_ids") is None:
+        payload["source_book_ids"] = [payload["source_book_id"]] if payload.get("source_book_id") else []
     columns = [
         "technique_id", "technique_name", "target_department", "layer",
         "source_book_id", "source_version", "evidence_locations",
@@ -102,12 +118,16 @@ def upsert_card(engine: Engine, card: dict[str, Any]) -> int:
         "mechanism", "execution_steps", "applicable_scenarios",
         "contraindications", "common_misuse", "transferable_variants",
         "overuse_effect", "confidence", "validation_status", "validation_note",
+        "mechanism_id", "scene_types", "source_type", "source_book_ids",
+        "source_model", "prompt_version", "inference_confidence",
     ]
     values = {}
     for column in columns:
         value = payload.get(column)
         if column in _JSON_FIELDS:
             values[column] = json.dumps(value or [], ensure_ascii=False)
+        elif column in _ARRAY_FIELDS:
+            values[column] = list(value or [])
         elif column in ("source_book_id", "source_version"):
             values[column] = value
         elif value is None:
@@ -116,9 +136,14 @@ def upsert_card(engine: Engine, card: dict[str, Any]) -> int:
             values[column] = value
 
     insert_columns = ", ".join(columns)
-    insert_params = ", ".join(
-        f"cast(:{c} as jsonb)" if c in _JSON_FIELDS else f":{c}" for c in columns
-    )
+    def _param(column: str) -> str:
+        if column in _JSON_FIELDS:
+            return f"cast(:{column} as jsonb)"
+        if column in _ARRAY_FIELDS:
+            return f"cast(:{column} as text[])" if column == "scene_types" else f"cast(:{column} as bigint[])"
+        return f":{column}"
+
+    insert_params = ", ".join(_param(c) for c in columns)
     updates = ", ".join(
         f"{c} = excluded.{c}" for c in columns if c != "technique_id"
     )

@@ -82,6 +82,7 @@ class IndexWorker:
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
             return
+        self._orphan_stage_jobs()
         reclaimed = self.repository.reclaim_expired_index_jobs()
         if reclaimed:
             logger.info("reclaimed expired index jobs", extra={"count": reclaimed})
@@ -95,6 +96,24 @@ class IndexWorker:
             extra={"worker_id": self.worker_id,
                    "poll_seconds": self.settings.index_worker_poll_seconds},
         )
+
+    def _orphan_stage_jobs(self) -> None:
+        """把上一个进程遗留的 running 阶段行标失败。
+
+        每本书真正执行的是 `job_type='index'` 那一行；stage 行只是进度账本。
+        进程重启后没有人会接管这些行，页面就会永远停在某个阶段。
+        """
+
+        try:
+            with self.repository.engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "update index_jobs set status='failed', "
+                    "error_message=coalesce(error_message, 'orphaned by restart'), "
+                    "finished_at=now() "
+                    "where job_type='stage' and status='running'"
+                )
+        except Exception:  # noqa: BLE001 - 启动账务失败不该挡住服务
+            logger.warning("orphan_stage_cleanup_failed")
 
     def stop(self, timeout: float = 5.0) -> None:
         self._stop.set()

@@ -6,6 +6,7 @@ from typing import Any
 from app.clients.llm_client import JsonLLMClient, LLMRequestOptions
 from app.config import Settings
 from app.db import distillation_repo as repo
+from app.services import run_log
 from app.services.style_fingerprint import build_fingerprint, fingerprint_notes
 from app.utils.text import bounded_sample
 
@@ -248,11 +249,14 @@ class BookDistiller:
     # ------------------------------------------------------------------ run
 
     def run(self, *, book_id: int, version: int, run_id: int) -> None:
+        run_log.set_context(book_id=book_id, stage="distill")
         try:
             repo.mark_running_target(self.engine, run_id)
             chapters = repo.list_chapters(self.engine, book_id)
             if not chapters:
                 raise ValueError("这本书还没有章节文本，先完成索引再蒸馏")
+
+            run_log.log_event("info", f"全书蒸馏开始：{len(chapters)} 章", run_id=run_id)
 
             repo.set_progress(self.engine, run_id, stage="fingerprint", current=0,
                               total=len(chapters) + 2)
@@ -282,7 +286,13 @@ class BookDistiller:
                 profile = _normalize_chapter_profile(raw, chapter)
                 profiles.append(profile)
                 repo.save_partial(self.engine, run_id, chapter_profiles=profiles)
+                run_log.log_event(
+                    "info",
+                    f"章级档案 {len(profiles)}/{len(chapters)} · 第{profile.get('chapter_index')}章",
+                    chapter_index=profile.get("chapter_index"),
+                )
 
+            run_log.log_event("info", "开始整理人物与关系")
             repo.set_progress(self.engine, run_id, stage="characters",
                               current=len(chapters), total=len(chapters) + 2)
             characters: list[dict[str, Any]] = []
@@ -325,6 +335,7 @@ class BookDistiller:
             repo.save_partial(self.engine, run_id,
                               characters=characters, relations=relations)
 
+            run_log.log_event("info", "开始全书综合")
             repo.set_progress(self.engine, run_id, stage="synthesis",
                               current=len(chapters) + 1, total=len(chapters) + 2)
             try:
@@ -383,6 +394,7 @@ class BookDistiller:
             repo.save_partial(self.engine, run_id, report_md=report)
             repo.set_progress(self.engine, run_id, stage="done",
                               current=len(chapters) + 2, total=len(chapters) + 2)
+            run_log.log_event("info", "全书蒸馏完成")
             repo.finish_run(self.engine, run_id, status="ready")
             logger.info("book_distillation_ready", extra={
                 "book_id": book_id, "version": version, "chapters": len(chapters),

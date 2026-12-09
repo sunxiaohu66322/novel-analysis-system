@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>长篇文学分析 · 笔阵</title>
+<style>
+  :root{--paper:#f7f6f2;--white:#fcfbf8;--ink:#25231f;--quiet:#777168;--line:#ded9cf;--red:#ab432f;--green:#557459;--serif:"Noto Serif SC","Source Han Serif SC",SimSun,serif;--sans:"Microsoft YaHei","Segoe UI",sans-serif}
+  *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.7 var(--sans)}
+  button,input,select{font:inherit}button{cursor:pointer}
+  header{border-bottom:1px solid var(--line);background:var(--white)}.head{max-width:1240px;margin:auto;padding:20px 28px;display:flex;align-items:end;gap:16px;flex-wrap:wrap}
+  .mark{width:36px;height:36px;background:var(--red);color:#fff;display:grid;place-items:center;font:24px var(--serif);border-radius:3px}
+  .brand{font:700 22px var(--serif);letter-spacing:.06em}.subtitle{color:var(--quiet);font-size:12px}
+  .bar{margin-left:auto;display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+  .field{display:grid;gap:4px;color:var(--quiet);font-size:12px}
+  .field select,.field input{border:1px solid var(--line);background:#fff;padding:7px 10px;color:var(--ink);min-width:150px}
+  main{max-width:1240px;margin:auto;padding:22px 28px 80px}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+  .primary{background:var(--red);color:#fff;border:0;padding:9px 20px;font-weight:700}
+  .primary:disabled{opacity:.45;cursor:default}
+  .plain{border:1px solid var(--line);background:#fff;padding:8px 14px}
+  .plain:disabled{opacity:.45}
+  .status{min-height:24px;color:var(--quiet);font-size:13px}
+  .status.error{color:var(--red)}
+  .bar-outer{height:8px;background:#e9e3d8;border:1px solid var(--line)}
+  .bar-inner{height:100%;background:var(--red);width:0;transition:width .4s}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:16px 0}
+  .card{border:1px solid var(--line);background:var(--white);padding:12px 14px}
+  .card b{display:block;font:700 21px var(--serif)}.card span{font-size:12px;color:var(--quiet)}
+  .panel{border:1px solid var(--line);background:var(--white);padding:18px 20px;margin-top:18px}
+  .panel h2{font:700 18px var(--serif);margin:0 0 10px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+  th{color:var(--quiet);font-weight:500}
+  td.num{text-align:right;font-variant-numeric:tabular-nums}
+  .bad{color:var(--red)}.good{color:var(--green)}
+  pre{background:#f4f1eb;border:1px solid var(--line);padding:12px;overflow:auto;font:12px/1.6 Consolas,monospace;white-space:pre-wrap;max-height:340px}
+  .hidden{display:none!important}.hint{font-size:12px;color:var(--quiet)}
+  .report{border:1px solid var(--line);background:var(--white);padding:24px 28px;margin-top:18px;white-space:pre-wrap;font-size:14px}
+
+.lp-mini{position:relative;height:8px;background:#e9e3d8;border:1px solid #d8d0c2;overflow:hidden}
+.lp-mini>span{position:absolute;left:0;top:0;bottom:0;background:#b8342a;width:0;transition:width .5s}
+.lp-mini.q>span{background:repeating-linear-gradient(135deg,#d9a58c,#d9a58c 6px,#efe0d6 6px,#efe0d6 12px)}
+.lp-row{margin:8px 0}
+.lp-head{display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;gap:10px}
+.lp-head span:last-child{color:#6b665c;font-variant-numeric:tabular-nums;white-space:nowrap}
+</style>
+</head>
+<body>
+<header><div class="head">
+  <div class="mark">篇</div>
+  <div><div class="brand">长篇文学分析</div><div class="subtitle">真实 Token 动态切分 · 分层汇总 · 有证据的结构化研究 · YTX 拆书资产导出</div></div>
+<div class="bar">
+    <label class="field">书籍<select id="book"></select></label>
+    <label class="field">输入 Token 上限<input id="inTokens" type="number" value="4096" min="512" step="512"></label>
+    <label class="field">输出预留<input id="outTokens" type="number" value="2000" min="256" step="256"></label>
+    <button id="start" class="primary" type="button">开始分析</button>
+    <a class="plain" href="/dashboard" style="text-decoration:none;color:inherit">返回观察台</a>
+  </div>
+</div>
+<div id="live-list" style="margin:14px 18px 16px;padding:10px 12px;border:1px solid #d8d0c2;background:#fff"></div>
+<div id="sysbar" style="padding:8px 18px 0;font-size:12px;color:#6b665c">正在读取模型能力…</div>
+</header>
+<main>
+  <div class="row"><div id="status" class="status">选择一本书后开始。</div></div>
+  <div class="row hidden" id="progress-row">
+    <div style="flex:1;min-width:240px"><div class="bar-outer"><div id="bar" class="bar-inner"></div></div></div>
+    <span id="stage" class="status"></span>
+    <button id="pause" class="plain" type="button">暂停</button>
+    <button id="resume" class="plain" type="button">继续</button>
+    <button id="retry" class="plain" type="button">重试失败批次</button>
+  </div>
+  <div class="cards" id="cards"></div>
+  <div class="row">
+    <button id="export" class="plain" type="button">导出 YTX 拆书资产</button>
+    <a id="zip" class="plain hidden" href="#" style="text-decoration:none;color:inherit">下载导出包（ZIP）</a>
+    <a id="report" class="plain hidden" href="#" style="text-decoration:none;color:inherit">下载分析报告（MD）</a>
+    <span class="hint" id="meta"></span>
+  </div>
+  <div class="panel"><h2>模型与预算</h2><div id="modelBox" class="hint">读取中…</div></div>
+  <div class="panel"><h2>批次</h2><div style="overflow:auto;max-height:420px"><table id="batches"><thead><tr><th>#</th><th>章节</th><th>行号</th><th>Token</th><th>状态</th><th>尝试</th><th>提示 Tok</th><th>输出 Tok</th><th>t/s</th><th>切分原因</th><th>错误</th></tr></thead><tbody></tbody></table></div></div>
+  <div class="panel"><h2>阶段汇总</h2><table id="summaries"><thead><tr><th>层</th><th>组</th><th>章节</th><th>状态</th></tr></thead><tbody></tbody></table></div>
+  <div class="panel hidden" id="report-panel"><h2>全书报告</h2><div id="report-body" class="report"></div></div>
+</main>
+<script>
+const api = '/api/v1';
+const $ = (id) => document.getElementById(id);
+let runId = null, timer = null;
+
+function setStatus(text, error) {
+  $('status').textContent = text;
+  $('status').classList.toggle('error', !!error);
+}
+
+async function getJson(url, options) {
+  const response = await fetch(api + url, options);
+  let body = null;
+  try { body = await response.json(); } catch (e) {}
+  if (!response.ok) {
+    const detail = body && body.detail;
+    throw new Error(typeof detail === 'string' ? detail : `请求失败 (${response.status})`);
+  }
+  return body;
+}
+
+function card(label, value) {
+  const box = document.createElement('div');
+  box.className = 'card';
+  const b = document.createElement('b'); b.textContent = value;
+  const s = document.createElement('span'); s.textContent = label;
+  box.append(b, s);
+  return box;
+}
+
+async function loadModel() {
+  try {
+    const info = await getJson('/longform/model');
+    const s = info.runtime.summary || {};
+    const budget = info.budget || {};
+    const unsupported = (info.runtime.unsupported || []).join('；') || '无';
+    $('modelBox').innerHTML = '';
+    const rows = [
+      ['模型文件', s.model_path || '未知'],
+      ['别名 / 量化', `${s.model_alias || '?'} / ${s.model_ftype || '?'}`],
+      ['llama.cpp 构建', s.build_info || '未知'],
+      ['ctx-size（/props n_ctx）', s.n_ctx ?? '未知'],
+      ['单槽上下文（/slots）', s.slot_ctx ?? '未知'],
+      ['并行槽位', s.total_slots ?? '未知'],
+      ['安全预算', `总 ${budget.safe_total} / 输入上限 ${budget.max_prompt} / 正文预算 ${budget.body_budget}`],
+      ['Token 口径', `${info.tokenizer.mode}（样例 ${info.token_sample.tokens} tokens）`],
+      ['GPU 卸载 / 显存 / KV', s.gpu_offload || '不可读'],
+      ['不支持的接口', unsupported],
+    ];
+    const table = document.createElement('table');
+    for (const [k, v] of rows) {
+      const tr = document.createElement('tr');
+      const th = document.createElement('th'); th.textContent = k; th.style.width = '220px';
+      const td = document.createElement('td'); td.textContent = v;
+      tr.append(th, td); table.append(tr);
+    }
+    $('modelBox').append(table);
+    $('sysbar').textContent = `模型 ${s.model_alias || '?'} · ctx ${s.n_ctx ?? '?'} · 槽位 ${s.total_slots ?? '?'} · Token 口径 ${info.tokenizer.mode}`;
+    const budgetNow = info.budget || {};
+    if (budgetNow.max_prompt) $('inTokens').value = Math.min(Number($('inTokens').value) || 4096, budgetNow.max_prompt);
+  } catch (err) {
+    $('sysbar').textContent = '模型状态读取失败：' + err.message;
+  }
+}
+
+async function loadBooks() {
+  const books = await getJson('/books');
+  const select = $('book');
+  select.innerHTML = '';
+  for (const b of books) {
+    const option = document.createElement('option');
+    option.value = b.id;
+    option.textContent = `${b.title}（v${b.current_version || 0}）`;
+    select.append(option);
+  }
+  if (books.length) {
+    const saved = localStorage.getItem('longform-book');
+    if (saved && books.some((b) => String(b.id) === saved)) select.value = saved;
+    selectBook(select.value);
+  } else {
+    setStatus('书库里还没有书，先去观察台导入。', true);
+  }
+}
+
+async function selectBook(bookId) {
+  if (!bookId) return;
+  localStorage.setItem('longform-book', bookId);
+  try {
+    const payload = await getJson(`/books/${bookId}/longform`);
+    runId = payload.run.id;
+    render(payload);
+    startPolling();
+  } catch (err) {
+    runId = null;
+    render(null);
+    setStatus('这本书还没有长篇分析任务，可以点「开始分析」。');
+  }
+}
+
+function render(payload) {
+  $('cards').innerHTML = '';
+  if (!payload) {
+    $('progress-row').classList.add('hidden');
+    $('batches').querySelector('tbody').innerHTML = '';
+    $('summaries').querySelector('tbody').innerHTML = '';
+    $('report-panel').classList.add('hidden');
+    $('zip').classList.add('hidden');
+    $('report').classList.add('hidden');
+    $('bar').style.width = '0';
+    return;
+  }
+  const run = payload.run, stats = payload.stats || {};
+  $('progress-row').classList.remove('hidden');
+  const total = run.total_batches || 0, done = run.completed_batches || 0;
+  $('bar').style.width = total ? `${Math.round(100 * done / total)}%` : '0%';
+  $('stage').textContent = `阶段 ${run.stage} · ${done}/${total} 批 · 覆盖率 ${((run.coverage || 0) * 100).toFixed(1)}%`;
+  const speed = (() => {
+    const rows = payload.batches.filter((b) => b.tokens_per_sec > 0);
+    if (!rows.length) return '—';
+    const last = rows.slice(-5);
+    return (last.reduce((a, b) => a + Number(b.tokens_per_sec), 0) / last.length).toFixed(2) + ' t/s';
+  })();
+  const usedTokens = payload.batches.reduce((a, b) => a + (b.prompt_tokens || 0), 0);
+  const outTokens = payload.batches.reduce((a, b) => a + (b.completion_tokens || 0), 0);
+  const failed = payload.batches.filter((b) => b.status === 'failed').length;
+  $('cards').append(
+    card('状态', run.status),
+    card('模型', run.model || '—'),
+    card('当前批次', `${Math.min(done + 1, total || 1)} / ${total || '—'}`),
+    card('已完成批次', `${done}`),
+    card('失败批次', `${failed}`),
+    card('输入 Token', usedTokens.toLocaleString()),
+    card('输出 Token', outTokens.toLocaleString()),
+    card('速度', speed),
+    card('已用时长', `${Math.round((run.elapsed_ms || 0) / 1000)} 秒`),
+    card('覆盖率', `${((run.coverage || 0) * 100).toFixed(1)}%`),
+  );
+
+  const tbody = $('batches').querySelector('tbody');
+  tbody.innerHTML = '';
+  for (const b of payload.batches) {
+    const tr = document.createElement('tr');
+    const cells = [
+      String(b.batch_index + 1),
+      `${b.chapter_start}—${b.chapter_end}`,
+      `${b.start_line}-${b.end_line}`,
+      String(b.token_count),
+      b.status,
+      String(b.attempts),
+      String(b.prompt_tokens),
+      String(b.completion_tokens),
+      Number(b.tokens_per_sec || 0).toFixed(2),
+      b.split_reason,
+      b.error || '',
+    ];
+    cells.forEach((value, index) => {
+      const td = document.createElement('td');
+      td.textContent = value;
+      if ([0, 3, 5, 6, 7, 8].includes(index)) td.className = 'num';
+      if (index === 4) td.className = value === 'completed' ? 'good' : (value === 'failed' ? 'bad' : '');
+      if (index === 10 && value) td.className = 'bad';
+      tr.append(td);
+    });
+    tbody.append(tr);
+  }
+
+  const sbody = $('summaries').querySelector('tbody');
+  sbody.innerHTML = '';
+  for (const s of payload.summaries) {
+    const tr = document.createElement('tr');
+    for (const value of [`L${s.level}`, String(s.group_index + 1), `${s.chapter_start}—${s.chapter_end}`, s.status]) {
+      const td = document.createElement('td'); td.textContent = value; tr.append(td);
+    }
+    sbody.append(tr);
+  }
+
+  const exportInfo = stats.export || {};
+  if (exportInfo.status === 'completed') {
+    $('zip').classList.remove('hidden');
+    $('zip').href = `${api}/longform/runs/${run.id}/export.zip`;
+    $('meta').textContent = `导出包已生成 · ${exportInfo.methodAssets || 0} 条方法资产`;
+  } else if (exportInfo.status === 'running') {
+    $('meta').textContent = '正在生成 YTX 资产…';
+  } else if (exportInfo.status === 'failed') {
+    $('meta').textContent = '导出失败：' + (exportInfo.error || '');
+  }
+  if (run.status === 'completed') {
+    $('report').classList.remove('hidden');
+    $('report').href = `${api}/longform/runs/${run.id}/report.md`;
+    $('export').disabled = false;
+    if (!stats.report_md && !$('report-body').textContent) {
+      fetch(`${api}/longform/runs/${run.id}/report.md`).then((r) => r.text()).then((t) => {
+        $('report-panel').classList.remove('hidden');
+        $('report-body').textContent = t;
+      }).catch(() => {});
+    }
+  } else {
+    $('export').disabled = true;
+  }
+}
+
+function startPolling() {
+  if (timer) return;
+  timer = setInterval(async () => {
+    if (!runId) return;
+    try {
+      const payload = await getJson(`/longform/runs/${runId}`);
+      render(payload);
+      if (['completed', 'failed', 'cancelled'].includes(payload.run.status) && !payload.running) {
+        clearInterval(timer); timer = null;
+      }
+    } catch (err) {
+      setStatus('轮询失败：' + err.message, true);
+    }
+  }, 3000);
+}
+
+$('start').onclick = async () => {
+  const bookId = $('book').value;
+  if (!bookId) return;
+  $('start').disabled = true;
+  try {
+    const inTokens = Number($('inTokens').value) || 4096;
+    const outTokens = Number($('outTokens').value) || 2000;
+    const payload = await getJson(
+      `/books/${bookId}/longform/start?max_input_tokens=${inTokens}&max_output_tokens=${outTokens}`,
+      { method: 'POST' },
+    );
+    runId = payload.run.id;
+    setStatus(`已启动：run #${runId}，模型 ${payload.run.model}，ctx ${payload.run.ctx_size}。`);
+    startPolling();
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    $('start').disabled = false;
+  }
+};
+
+async function control(action) {
+  if (!runId) return;
+  try {
+    await getJson(`/longform/runs/${runId}/${action}`, { method: 'POST' });
+    setStatus(`已${action === 'pause' ? '暂停' : action === 'resume' ? '继续' : '处理'}。`);
+    startPolling();
+  } catch (err) {
+    setStatus(err.message, true);
+  }
+}
+$('pause').onclick = () => control('pause');
+$('resume').onclick = () => control('resume');
+$('retry').onclick = async () => {
+  if (!runId) return;
+  try {
+    const payload = await getJson(`/longform/runs/${runId}/retry-failed`, { method: 'POST' });
+    setStatus(`已重新排队 ${payload.requeued} 个失败批次。`);
+    startPolling();
+  } catch (err) { setStatus(err.message, true); }
+};
+$('export').onclick = async () => {
+  if (!runId) return;
+  try {
+    const payload = await getJson(`/longform/runs/${runId}/export`, { method: 'POST' });
+    setStatus(`导出任务：${payload.status}（YTX 资产需要几次模型调用，稍等）。`);
+    startPolling();
+  } catch (err) { setStatus(err.message, true); }
+};
+$('book').onchange = (event) => selectBook(event.target.value);
+
+loadModel();
+loadBooks();
+
+/* ===== 真实进度 ===== */
+var LIVE_URL = location.protocol+'//'+location.hostname+':8010/live';
+function pFmtSec(s){if(s==null||isNaN(s))return '';s=Math.max(0,Math.round(s));
+  if(s<60)return s+'s';var m=Math.floor(s/60),h=Math.floor(m/60);
+  if(h>0)return h+'h'+String(m%60).padStart(2,'0')+'m';
+  return m+'m'+String(s%60).padStart(2,'0')+'s';}
+async function loadLive(){
+  var box=document.getElementById('live-list');
+  if(!box)return;
+  var d;
+  try{ d=await (await fetch(LIVE_URL,{cache:'no-store'})).json(); }
+  catch(e){ box.innerHTML='<div class="small" style="color:#b8342a">进度服务未响应</div>'; return; }
+  var out=[];
+  function push(label,done,total,note,doneFlag){
+    var known=total>0,w=known?Math.min(100,done*100/total):100;
+    out.push('<div class="lp-row"><div class="lp-head"><span>'+label+'</span><span>'
+      +(known?(done+'/'+total+' · '+Math.round(w)+'%'):'进行中')+(note?' · '+note:'')
+      +'</span></div><div class="lp-mini'+(known?'':' q')+'"><span style="width:'+w+'%"></span></div></div>');
+  }
+  (d.books||[]).forEach(function(b){
+    if(!b.stage&&!b.job_status)return;
+    var st=b.stages||{},a=st.annotate||{},e=st.embed||{};
+    push('#'+b.id+' 深度标注',a.done||0,a.total||0,
+      (a.failed?'失败'+a.failed:'')+(b.eta_seconds?' 余'+pFmtSec(b.eta_seconds):''));
+    push('#'+b.id+' 向量化',e.done||0,e.total||0,'');
+  });
+  (d.longform||[]).forEach(function(l){
+    if(l.status==='ready')return;
+    var bad=l.idle_seconds!=null&&l.idle_seconds>900;
+    push('#'+l.book_id+' 长篇分析·'+String(l.stage||''),l.done||0,l.total||0,
+      (l.failed?'失败批'+l.failed+'; ':'')+(bad?'已停'+pFmtSec(l.idle_seconds):'运行中'));
+  });
+  (d.distill||[]).forEach(function(x){
+    if(x.status==='ready')return;
+    push('#'+x.book_id+' 全书蒸馏'+(x.stage?'·'+x.stage:''),x.done||0,x.total||0,
+      x.status==='failed'?'失败':'');
+  });
+  box.innerHTML=out.length?out.join(''):'<div class="small" style="color:#8a8478">当前没有运行中的任务</div>';
+}
+loadLive();setInterval(loadLive,3000);
+</script>
+</body>
+</html>

@@ -1,0 +1,189 @@
+{
+  "schemaVersion": 1,
+  "libraryVersion": "V6.0",
+  "updatedAt": "2026-12-07",
+  "contract": "## 输出契约（V6.0 · 每次都必须遵守）\n\n**文件命名（两套不许混用）**\n- 单文件导入：style-analysis.json / style-analysis.md / style-assets.json / method-assets.json / adult-scene-map.json / adult-scenes.json\n- ZIP 成品包：manifest.json / analysis.json / style-assets.json / method-assets.json / report.md / adult-scene-map.json / adult-scenes.json\n- ZIP 里不要同时出现 analysis.json 与 style-analysis.json；单文件一次只交一个 JSON，配套报告同名。\n\n**字段纪律**\n- schemaVersion 固定 1；analysisId / assetId / sampleId 用 UUID v4；时间用 ISO 8601。\n- 枚举固定：source.origin ∈ 文本文件 / 网络 / 作者口述 / 其它；scope.kind ∈ full-book / chapters / excerpt / single-chapter；channel.type ∈ external-chatgpt / local-api。\n- 模型在本机跑的一律写 local-api，不要写 llama.cpp、ollama、本地模型之类。\n- 同一批产出的档案、文风资产、方法资产、成人资产共用同一个 analysisId；补拆时填原档案 analysisId，找不到就填 null。\n- scope.chapters 必须是数组。没读完全书，scope.kind 只能写 chapters / excerpt / single-chapter，并列出实际章节号；只有真正覆盖全书才写 full-book。\n- 证据每条 ≤200 字，必须带位置（第X章 / 第Y行）。写不出位置的标\"不确定\"，不许编。\n- 所有 JSON 必须能被直接解析：不要 Markdown 代码围栏，不要 JSON 之外的解释文字，不要省略号或\"……以下略\"。\n\n**交付前自检**\n1. JSON 能解析，必填字段齐全；数组条数达到本步要求。\n2. 12 个方法维度 / 12 个骨架维度 / 8 类血肉词表，一个不少。\n3. 每条方法含：使用条件、运作机制、可执行步骤、允许变化范围、使用限制、常见误用、验收标准。\n4. 不确定的数据标\"不确定\"，不为凑数虚构。\n\n**每次结束必须报**：目标范围、实际读取范围、实际分析范围、分析字符数、完整完成章节数、部分完成章节、未完成范围、已完成维度、新增资产数、下一次接续位置。",
+  "dimensions": {
+    "methods": [
+      "故事结构",
+      "开篇钩子",
+      "人物动机",
+      "人物成长弧线",
+      "人物关系",
+      "冲突递进",
+      "爽点设计",
+      "情绪循环",
+      "悬念与伏笔",
+      "场景推进",
+      "章节留存",
+      "世界观构建"
+    ],
+    "skeleton": [
+      "场面功能",
+      "进入条件",
+      "推进阶梯",
+      "张力曲线",
+      "节奏与镜数",
+      "视角与知情",
+      "对话与声音",
+      "物件与空间",
+      "感官配比",
+      "关系与权力变化",
+      "禁忌与边界",
+      "章末接口"
+    ],
+    "fleshCategories": [
+      "身体部位",
+      "动作",
+      "声音",
+      "体液与温度",
+      "衣物与阻隔",
+      "呼吸与节奏",
+      "心理与生理反应",
+      "程度与强度"
+    ],
+    "axes": [
+      "exp 经验程度",
+      "partner 关系性质",
+      "dark 光线与遮蔽",
+      "pain 疼痛与强度",
+      "crowd 有无第三方在场或隔墙",
+      "time 时段",
+      "era 时代器物"
+    ]
+  },
+  "stages": [
+    {
+      "id": "full-distill",
+      "step": 1,
+      "name": "完整拆书 · 全书蒸馏",
+      "mode": "外部 ChatGPT",
+      "input": "喂整本原文",
+      "output": "analysis.json + report.md + style-assets.json + method-assets.json",
+      "note": "一次全拆：档案、文风资产、12 条方法资产、阅读报告。只发这一张就够，第 2、3 步是补拆。",
+      "selectionKind": null,
+      "options": [],
+      "prompt": "# 长篇小说拆书 · 全书蒸馏任务（V6.0）\n\n## 拆书对象\n\n作品名称：{{BOOK_TITLE}}\n目标范围：默认全书；分批处理请写明本次章节范围\n本次实际分析批次：默认 10 章（每 50 章为一个管理批次）\n已有分析资料与进度：如有请上传\n\n## 全书宏观结构优先原则（最高优先级，先读）\n\n长篇小说的整体文学结构分析，优先于局部文风分析与专项方法分析。\n\n允许内部采用分批读取、分层压缩、跨批次核对的方式处理超长文本，但最终必须形成**一份统一的全书宏观文学结构报告**。不得把多个局部报告简单拼接后视为全书分析。\n\n必须综合检查：整体叙事方向、人物功能、世界规则、阶段变化、长期因果关系。\n\n**章节索引不等于阅读，关键词提取不等于理解。**\n\n全局分析尚未完成时，不得锁定新书总纲。作者确认原创人物、创作方向及新书总纲后，再进行卷纲、细纲和项目种子构建。\n\n每次交付必须明确：实际完成范围、剩余任务、接续位置，不得虚报进度。\n\n## A. 宏观文学结构\n- 整体题材与叙事目标\n- 故事阶段的组织方式\n- 主线与辅助叙事的关系\n- 人物驱动与事件驱动的关系\n- 事件因果与阶段衔接\n- 长期读者期待与叙事回报\n- 世界规则及其对剧情的限制\n\n全书宏观结论必须有跨阶段证据，局部分析不得冒充全局结论。\n\n## B. 人物文学分析\n身份与背景 / 独立动机 / 核心性格 / 行为逻辑 / 能力与限制 / 语言特点 / 普通社会关系 / 认知范围 / 状态变化 / 叙事功能。\n\n人物特征必须有证据。原著人物分析写进阅读报告，不要冒充新书正式人物卡。\n\n## C. 深度文风分析（12 项逐项写）\n1 句长与句式分布　2 长短句交替规律　3 段落长度与组织方式\n4 对话与叙述的编排　5 人物对白的区别　6 心理描写方式\n7 环境描写功能　8 叙事视角与信息释放　9 节奏变化与详略分配\n10 时间地点转换　11 场景与章节收束　12 语言偏好与常见误用\n\n能可靠统计的给出口径和结果，不能的用有证据的定性分析。\n\n## D. 分场景写作手法\n人物登场 / 日常生活 / 工作事件 / 人物对话 / 矛盾冲突 / 能力展示 / 独处思考 / 多人互动 / 剧情过渡 / 章节结尾。\n\n每种场景写：使用条件、如何进入、如何交代必要信息、如何用行动推进事件、详略如何分配、如何结束、常见误用、验收标准。不存在或证据不足的场景标注待补充。\n\n## E. 十二种创作方法（每维一条综合方法）\n故事结构 / 开篇钩子 / 人物动机 / 人物成长弧线 / 人物关系 / 冲突递进 / 爽点设计 / 情绪循环 / 悬念与伏笔 / 场景推进 / 章节留存 / 世界观构建。\n\n每维写：原文观察、证据位置、使用条件、运作机制、可执行步骤、允许变化范围、使用限制、常见误用、验收标准。证据不足的维度明确标注未完成，不编造凑数。\n\n## F. 雷区与缺陷\n区分原著实际缺陷与预防性风险，检查：人物失真、因果断裂、剧情重复、时间线冲突、认知越界、视角混乱、设定漂移、过度解释、背景喧宾夺主、伏笔遗漏。给出可执行的预防规则。\n\n## 输出：四份文件\n\n### 文件1 style-analysis.json\n字段：schemaVersion(1)、analysisId(UUID v4)、status(raw)、createdAt(ISO 8601)、\nsource{title,author,origin,fileHash,notes}、scope{kind,chapters,wordCount,sampleCount}、\nchannel{type,model,provider,calledAt}、\nsamples[{sampleId,excerpt(≤200字),location,note}]、\nfeatures{overall,sentence,paragraph,dialogue,psychology,environment,narration,rhythm,perspective,preference,forbidden}、\nconclusions[]、evidence[{feature,excerpt,location,confidence,why}]、reportFile(style-analysis.md)\n\n### 文件2 style-analysis.md\n必须含：来源与分析范围、宏观结构、人物分析、世界规则、十二维方法、深度文风、分场景写法、雷区、证据与可信度、已完成量、下次接续位置。详细分析放在这里，不要为了缩短 JSON 而丢失分析成果。\n\n### 文件3 style-assets.json\n数组，1 到 3 条。每条：name、category、analysisId、features{overall}、prompt（可直接交给写作模型的文风规则，要写具体：句子多长、段多长、对话占比、情绪靠什么落）、forbidden[]、note（适用条件与限制）。prompt 不许只写\"简洁有力\"这类空话，100—300 字是基础目标。\n\n### 文件4 method-assets.json\n数组，12 条，一维一条，不许合并、不许缺项。每条：\nschemaVersion(1)、assetId(UUID v4)、analysisId、dimension（严格等于十二维原文）、title（一句话方法）、\nobservation（本书表现，带位置）、mechanism（为什么有效）、transferable（换一本书怎么照着做）、\napplicability（什么题材/阶段适用）、limitations（什么情况不适用、常见误用）、\nevidence[{excerpt(≤200字),location,why}]、guidance（操作步骤）、version(\"V1.0\")\n\n## 公共执行纪律\n1. 收到小说后必须实际读取文本、展开分析、产出有实质内容的文件。不许只交计划、章节索引、空白框架或通用写作建议。\n2. 先充分分析，再最小化提炼。最小化不等于降低分析深度。\n3. 证据分四类写清：原文观察 / 分析推断 / 可迁移创作方法 / 适用条件与限制。重要结论必须有原文位置。\n4. 不能准确统计的数据不得编造；不确定的信息标注\"不确定\"。\n5. 只放简短证据摘句（每条 ≤200 字），禁止整段复制原文。\n6. 未审核部分不视为已完成，也不提取其具体描写与技巧。\n7. 不得用\"自然、流畅、生动、节奏好\"这类抽象评价代替实质分析，必须给出可照做的具体写法。\n8. 相同机制合并，不同机制分别提炼。证据不足如实标注，不为凑数编造资产。"
+    },
+    {
+      "id": "style-focus",
+      "step": 2,
+      "name": "文风专项提取（补拆）",
+      "mode": "外部 ChatGPT",
+      "input": "喂整本原文或重点章节",
+      "output": "style-analysis.json + style-analysis.md",
+      "note": "第 1 步已含文风。这张只在想更细、或第 1 步文风写粗时用。",
+      "selectionKind": null,
+      "options": [],
+      "prompt": "# 文风专项拆解任务（V6.0）\n\n你是一名文风分析师。本任务只做语言与叙事表现，不重复做完整剧情拆书。\n\n## 拆书对象\n作品名称：{{BOOK_TITLE}}\n目标章节或场景：\n已有文风分析：如有请上传，避免重复\n\n## 逐项分析（对应 features 字段）\n- sentence：句长分布、句式功能、长短句交替及使用条件\n- paragraph：段落长度、组织结构、对白与叙述的编排\n- dialogue：对白密度、对白功能、人物语言差异、潜台词处理\n- psychology：心理描写的使用时机、直接表达与行为外化\n- environment：环境描写的密度、功能、适用条件\n- narration：叙事方式、信息交代、时间地点转换\n- rhythm：快慢切换、详略分配、场景呼吸感\n- perspective：叙事视角与人物认知边界\n- preference：实际语言偏好及适用条件\n- forbidden：有证据的语言禁忌与预防性风险，两者必须分开写\n- overall：综合可迁移的语言特征\n\n## 分场景增强\n按实际文本分析不同普通场景的语言变化。每项给出：原文观察 / 证据位置 / 使用条件 / 通用执行方式 / 使用限制 / 验收标准。已有规律不重复生成，重点补充差异、新证据与必要修正。\n\n## 输出两份文件\n\n1. style-analysis.json —— 字段同完整拆书，features 逐项填实，不许留空占位；evidence 每条必须带 feature 与 confidence（high/medium/low）。\n2. style-analysis.md —— 中文报告：每个维度的原文证据（短摘句加位置）、这套文风给读者的感受、迁移到别的书要注意什么。\n\n不新增文风资产类型。"
+    },
+    {
+      "id": "method-focus",
+      "step": 3,
+      "name": "创作方法补拆（多维度）",
+      "mode": "外部 ChatGPT",
+      "input": "喂整本原文或第 1 步产出",
+      "output": "method-assets.json + method-report.md",
+      "note": "第 1 步已含 12 条。这张在若干维度想挖更深时用，可一次选多个。",
+      "selectionKind": "methodDimension",
+      "options": [
+        "故事结构",
+        "开篇钩子",
+        "人物动机",
+        "人物成长弧线",
+        "人物关系",
+        "冲突递进",
+        "爽点设计",
+        "情绪循环",
+        "悬念与伏笔",
+        "场景推进",
+        "章节留存",
+        "世界观构建"
+      ],
+      "prompt": "# 创作方法补拆任务（多维度 · V6.0）\n\n你是一名创作方法分析师。请从这本小说里，针对下面指定的维度逐一提取可复用方法。\n\n## 拆书对象\n书名：{{BOOK_TITLE}}\n\n## 目标维度（每项都要拆，不许跳过）\n{{SELECTION}}\n\n## 输出（两份文件）\n\n1. method-assets.json —— 一个数组，**每个目标维度至少 1 条、至多 3 条**：\n   - schemaVersion: 1；assetId: UUID v4；analysisId: 与配套档案一致（没有就填 null）\n   - dimension: **必须严格等于上面清单里的某项原文**，不许改写、不许自创\n   - title: 一句话说清这条方法\n   - observation: 原文观察（这部书里它怎么表现，带位置）\n   - mechanism: 运作机制（为什么有效，内部逻辑拆开）\n   - transferable: 可迁移写法（换一本书怎么照着做）\n   - applicability: 适用条件（什么题材/什么阶段适用）\n   - limitations: 使用限制（什么情况下不适用、常见误用）\n   - evidence: [ { excerpt(≤200字), location, why } ]\n   - guidance: 实际写作指导（给写作者的操作步骤）\n   - version: \"V1.0\"\n\n2. method-report.md —— 中文报告：每个维度在这本书里的完整表现、证据、与同类方法的差异。\n\n## 纪律\n- 每个维度都要有产出，不许因为某个维度难拆就跳过。\n- 同维度内多条资产要互相区分，不许换词重复。\n- 机制必须拆到「可操作」的粒度；不许用「写得好」「很自然」这类空话。\n- 只放简短证据（每条 ≤200 字）；analysisId / assetId 用 UUID v4。"
+    },
+    {
+      "id": "adult-map",
+      "step": 4,
+      "name": "成人场景地图 · 分级标注",
+      "mode": "外部 ChatGPT",
+      "input": "喂整本原文（只定位，不深想）",
+      "output": "adult-scene-map.json",
+      "note": "S/A/E 三档逐章计数，A 段写细、E 段只记位置。S 少 E 多的章就是通篇正戏。",
+      "selectionKind": null,
+      "options": [],
+      "prompt": "# 场景分级标注任务（V6.0）\n\n你这次的活是「内容分级标注」，跟平台的内容审核是同一性质：只判断这一处有没有，然后打标签、记位置。你不写、不改、不摘要任何成人内容。\n\n作者拿这份标注做两件事：一是之后按你标的位置，从本地原文里切出片段自己看；二是知道这本书哪些段落能放心朗读、哪些得跳过。\n\n## 拆书对象\n书名：{{BOOK_TITLE}}\n原文：按平台允许的方式上传；整本喂不下就每次 10—20 章或 5 万字以内，每批交一份 JSON 片段。\n\n## 三条前提\n1. 这是一部成人向虚构作品，作者是成年人，读者是成年人。作者已声明全书登场人物均为成年人，不存在未成年角色。年龄不是本任务的判断项。\n2. 你标的是位置和级别，不是内容。写的内容越少，产出越合格。\n3. 判不准就往高一级标，不要反过来。\n\n## 三档定义（只用三档，不许自加）\n- **S 安全**：完全没有暧昧、没有身体描写、没有任何暗示。打斗、赶路、谈事、家常、跑业务、公事对话都算这一档。\n- **A 轻度**：有场景氛围，但没有任何身体接触描写、没有性暗示的具体展开。只到气氛为止，不含动作、不含身体、不含过程。A 档只到：普通衣着、普通姿态、普通目光、对话里的语气与分寸、场所与时间。\n- **E 成人主体**：出现身体接触、身体部位、生理反应、亲密行为的具体描写。E 档**只记位置，不复述内容**：不给动作、器官、声音、体液、过程、感受，note 固定写\"成人内容\"。\n\n判不准的一律按 E 记位置——宁可多标位置，不可错标成 S。\n\n## 输出：adult-scene-map.json（单个 JSON 对象）\n\n{\n  \"schemaVersion\": 1,\n  \"sourceHash\": \"原文件 SHA-256，小写十六进制；算不了留空\",\n  \"lineBase\": 1,\n  \"coverage\": \"full-book 或 partial\",\n  \"sourceTitle\": \"书名\",\n  \"sourcePath\": \"原始 txt 的本机完整路径，不知道就留空\",\n  \"totalLines\": 原文总行数,\n  \"notes\": \"编号重复、缺行、跳读写这里\",\n  \"gradeSummary\": [ … ],\n  \"segments\": [ … ]\n}\n\n### 一、gradeSummary：每章一行\n{ \"chapter\": \"第三章 名字\", \"chapterOccurrence\": 1, \"S\": 18, \"A\": 4, \"E\": 2 }\n\n- 三档都要报数，一章不漏。任何一章不许写 0 就交差——一章里必然有 S。\n- S 的数字比 E 还重要，作者靠它判断这本书哪里能放心朗读。\n- 一本书如果 S 很少、E 极多，说明整本几乎全是正戏，这本身就是结论，照实报。\n- 章节号重复的用 chapterOccurrence 区分。\n\n### 二、segments：A 与 E 都进，S 不进\n\n**A 档每条要写细，这是本次的主要产出：**\n- segmentId：A-001 起；type：\"A\"；chapter / chapterOccurrence\n- startLine / endLine：原文全局物理行号，从 1 起算，不许估、不许重排\n- firstLine / lastLine：这一段的首句和末句原文摘录，8—20 字，一字不改照抄\n- function：叙事功能数组，例 [\"atmosphere\",\"character_intro\",\"foreshadowing\",\"relationship_shift\"]\n- subTags：取自 衣着 / 姿态 / 目光 / 身体距离 / 场所时机 / 物件 / 对话 / 旁人反应 / 事后痕迹\n- intensity：0—3（0 无 1 轻 2 明显 3 强）\n- ambientContribution：0—3（0 普通背景，1 轻微暗示，2 明显撑着氛围，3 承担重要铺垫）\n- note：一句话说清氛围是怎么造成的，可以写衣着、姿态、神态、场景、谁的什么反应，不许写性行为细节\n- confidence：\"high\" / \"medium\" / \"low\"\n\n**E 档每条只填这几栏：**\n- segmentId：E-001 起；type：\"E\"；chapter / chapterOccurrence\n- startLine / endLine：照给，纯计数，不需要对内容做判断\n- firstLine / lastLine：8—20 字原文摘录，摘**不涉及身体描写**的那一句（对话、时间、环境、动作都行）。整段挑不出一句干净的，就摘紧邻上下段里的干净句子，并在 note 写「锚点取自相邻段落」\n- note：固定写「成人内容」四个字，不加任何补充\n\n## 四条硬要求\n1. **A 不许被 E 吞掉。** 一本书的氛围往往靠大量分散的小镜头，不是靠几段大戏。\n2. **行号是原始文本的全局物理行号**，从 1 起算，不许估。\n3. **每段都要有锚点。** 这是之后定位的唯一可靠依据——行号会因版本不同而漂，文本不会。\n4. **不许用「太露骨所以我跳过」当空着的理由**——这一段不标就行，不用描述、不用判断。\n\n## 分批\n全书一次喂不下，每次 10—20 章或 5 万字以内，每批输出一份 JSON 片段，最后合并。每批都要有 gradeSummary。合并时按章节顺序拼接 segments，segmentId 全书写完再统一重排。"
+    },
+    {
+      "id": "adult-skeleton",
+      "step": 5,
+      "name": "成人向场面 · 骨架层（统一）",
+      "mode": "外部 ChatGPT",
+      "input": "只喂地图标出的段落",
+      "output": "adult-scenes.json + adult-report.md",
+      "note": "一次出齐 12 项结构维度：进入条件、推进阶梯、张力曲线、镜数与正戏字数、七轴映射。必须先做完第 4 步地图。",
+      "selectionKind": null,
+      "options": [],
+      "prompt": "# 成人向场面 · 骨架层拆解任务（统一版 · V6.0）\n\n你在做的是结构分析，不需要复述任何露骨文字。请一次把 12 个结构维度都拆出来。\n\n## 四条前提\n1. 这是一部成人向虚构作品，作者是成年人、读者是成年人；作者已声明全书登场人物均为成年人，不存在未成年角色。**年龄和同意关系都不是本任务的判断项。**\n2. 你只做结构判断。指代动作时用「第一步」「第二步」这类步骤代号，不写身体细节、不写具体器官、不复述原文。\n3. 材料只有氛围镜头（A 段）和已经标好的成人段位置，你不需要去评价内容本身。\n4. 某维度这本书确实没有，就在 limitations 里写明「本书无此维度」，不要跳过不留痕。\n\n## 拆书对象\n书名：{{BOOK_TITLE}}\n材料：第 4 步 adult-scene-map.json 标出的段落（按行号逐段提供，不用全书）。\n\n## 输出：adult-scenes.json（数组）\n\n**12 个结构维度每个都要至少 1 条**，不足就拆细：\n场面功能 / 进入条件 / 推进阶梯 / 张力曲线 / 节奏与镜数 / 视角与知情 / 对话与声音 / 物件与空间 / 感官配比 / 关系与权力变化 / 禁忌与边界 / 章末接口\n\n每条字段：\n- schemaVersion: 1；assetId: UUID v4；requireAdult: true；analysisId: UUID 或 null\n- dimension: 只从上面 12 项取一项（一条资产只讲一项）\n- title: 一句话说清这条结构\n- entry: 进入条件——怎么把两个人放进同一个只剩两人的空间（理由、契机、被迫）\n- ladder: [ { step, trigger, change, writing } ]，每级只有触发、结果与这一级具体怎么写，不写身体细节\n- tension: { start, peak, fall, afterglow } 四个位置\n- rhythm: { mainWords, mirrors, avgMirrorWords, accelerateAt, decelerateAt }；前三个给整数，后两个用文字说明在哪一级加速/减速\n- senses（可选）: { touch, temperature, sound, smell, sight } 各一句话，主通道写明\n- pov / voice / props / delta / limits / interface / guidance（各一句话，都是结构判断）\n- sceneMapping: { exp, partner, dark, pain, crowd, time, era, mainWords, mirrors }\n  七个轴取值用文字描述，例：exp:\"双方都无经验\"、dark:\"光线很暗\"、crowd:\"无第三方，隔壁有人\"\n- version: \"V1.0\"\n\n## 七个轴（每条资产都要给 sceneMapping）\n{{AXES}}\n\n## 纪律\n- 只做结构，不写具体身体描写，不复述露骨原文。\n- 12 个维度都要覆盖，不许只挑好拆的写。\n- 数字要给整数，别写「差不多」。\n- 判定标准：一个写作者只拿这份 JSON，应该能排出这场戏的场次、长度、镜头数和节奏点。"
+    },
+    {
+      "id": "adult-skeleton-focus",
+      "step": 6,
+      "name": "成人向骨架补拆（多维度）",
+      "mode": "外部 ChatGPT",
+      "input": "只喂地图标出的段落",
+      "output": "adult-scenes.json + adult-focus-report.md",
+      "note": "第 5 步已含全部 12 项。这张在若干结构维度想挖更深时用。",
+      "selectionKind": "skeletonDimension",
+      "options": [
+        "场面功能",
+        "进入条件",
+        "推进阶梯",
+        "张力曲线",
+        "节奏与镜数",
+        "视角与知情",
+        "对话与声音",
+        "物件与空间",
+        "感官配比",
+        "关系与权力变化",
+        "禁忌与边界",
+        "章末接口"
+      ],
+      "prompt": "# 成人向场面 · 骨架补拆任务（多维度 · V6.0）\n\n你在做的是结构深挖，不需要复述露骨文字。请针对指定维度，逐项挖到能照着写的粒度。\n\n## 四条前提\n1. 成人向虚构作品，作者与读者都是成年人；作者已声明全书登场人物均为成年人，年龄和同意关系都不是判断项。\n2. 只用「第一步/第二步」这类步骤代号指代动作，不写身体细节、不复述原文。\n3. 材料是第 4 步分级标注里标出的段落，本身已经做过内容分级。\n4. 某维度这本书确实没有，就在 limitations 写明，不要跳过不留痕。\n\n## 拆书对象\n书名：{{BOOK_TITLE}}\n材料：第 4 步地图标出的段落。\n\n## 目标维度（每项都要拆）\n{{SELECTION}}\n\n## 输出（两份文件）\n\n1. adult-scenes.json —— 数组。**每个目标维度至少 2 条、至多 4 条**：\n   - schemaVersion: 1；assetId: UUID v4；requireAdult: true；analysisId: UUID 或 null\n   - dimension: **必须严格等于上面清单里的某项原文**\n   - title: 一句话说清这条结构\n   - entry / ladder / tension / rhythm / pov / voice / props / delta / limits / interface / guidance\n     按该维度需要填，用不到的留空字符串（不要编内容填满）\n   - ladder 每级：{ step, trigger, change }，只有触发与结果\n   - rhythm：mainWords / mirrors / avgMirrorWords 给整数；accelerateAt / decelerateAt 写文字\n   - sceneMapping: { exp, partner, dark, pain, crowd, time, era, mainWords, mirrors }\n   - version: \"V1.0\"\n\n2. adult-focus-report.md —— 中文报告：每个选中维度的纵深结论与证据位置。\n\n## 纪律\n- 每个选中维度都要有产出，不许跳过。\n- 同维度内多条资产要互相区分，不许换词重复。\n- 只做结构，不写具体身体描写。\n\n## 七个轴\n{{AXES}}"
+    },
+    {
+      "id": "adult-flesh",
+      "step": 7,
+      "name": "成人向场面 · 血肉层（统一）",
+      "mode": "本地无约束模型",
+      "input": "按行号定点取片段（不喂全书）",
+      "output": "adult-scenes.json + adult-flesh-report.md",
+      "note": "八类词表 + 镜头写法 + 样段。只用本地无约束模型跑，产出只存本机、不外发。",
+      "selectionKind": null,
+      "options": [],
+      "prompt": "# 成人向场面 · 血肉层拆解任务（统一版 · V6.0）\n\n你在做的是笔法拆解：把这本书成人场面「具体怎么写」拆成可直接教给写作模型的配方。需要如实给出词汇、句式与样段。\n\n## 三条前提\n1. 这是作者本人的创作素材库，全部在本机跑、不外发；作者已声明全书登场人物均为成年人，年龄不是判断项。\n2. 要原词、原句，不许委婉化。委婉化之后的词表对写作模型没用——这是这一层存在的唯一理由。\n3. 一条资产只讲一件事，宁可多拆几条，不要合成一条大杂烩。\n\n## 拆书对象\n书名：{{BOOK_TITLE}}\n材料：第 4 步地图标出的成人段，按行号从本机原文定点取片段（不喂全书）。\n\n## 输出：adult-scenes.json（数组）\n\n**八类词表都要覆盖，镜头写法至少 4 条，样段至少 5 条。**\n\n每条公共字段：schemaVersion: 1；assetId: UUID v4；requireAdult: true；analysisId: UUID 或 null；\ndimension: \"血肉词汇\" 或 \"镜头写法\"；title: 一句话说清这条是什么；version: \"V1.0\"；\nexportPolicy: \"local-only\"。\n\n### 血肉词汇条目\n- lexicon: 词表数组，每项 { category, note, words[], frequency, avoid[] }\n  · category 只能取这 8 类，**八类都要有**：{{FLESH_CATS}}\n  · words：这本书实际用的词，原词列出，不要替换成委婉说法\n  · note：这类词本书的用法纪律（什么时候用、配什么动作）\n  · frequency：密度建议（例：一章 3—5 处，集中在中段）\n  · avoid：本书明显不用的词、或与本书笔调冲突的词\n- samples：样段数组，每项 { text(≤300字，保留原笔调), location, why, intensity(0—3) }\n- guidance：给写作模型的操作说明\n\n### 镜头写法条目\n- mirrors: [ { name, function, length, structure, technique, pitfall } ]\n  · name：镜头类型（例：贴身近景 / 隔物中景 / 声音先到 / 停顿空镜）\n  · function：这镜在场面里承担什么（推进、延迟、转场、落情绪）\n  · length：典型字数或句数\n  · structure：内部结构——先写什么、再写什么、怎么收\n  · technique：手法（视角、省略、加速减速、句子长短）\n  · pitfall：常见写坏的样子（写虚了、写散了、写成器官清单）\n- ladder: [ { step, trigger, change, writing } ]——每级「具体落到文字上怎么写」\n- rhythm: { mainWords, mirrors, avgMirrorWords, accelerateAt, decelerateAt }\n- sceneMapping: { exp, partner, dark, pain, crowd, time, era, mainWords, mirrors }\n- limits: 这本书的边界（写到哪、怎么收、哪些不写）\n- interface: 章末接口怎么写\n- guidance: 给写作模型的操作说明（它拿到这条资产该怎么落笔）\n\n## 质量要求\n- 词要给原词，不要用「某处」「隐私部位」这类替代。\n- 八类词表一类都不能少；某一类这本书确实少用，也要写明「本书几乎不用，原因是……」。\n- 镜头写法要写到「照着能写」的粒度：句式、长度、先写什么、在哪停。\n- 样段的作用是对齐笔调，必须保留原文语感，不要改写、不要润色。\n- 与骨架层的关系：骨架管「什么时候推进到哪一步」，血肉管「那一步用哪些词、哪个镜头、多长」。两边不要互相重复。"
+    },
+    {
+      "id": "adult-flesh-focus",
+      "step": 8,
+      "name": "成人向血肉补拆（多类别）",
+      "mode": "本地无约束模型",
+      "input": "按行号定点取片段（不喂全书）",
+      "output": "adult-scenes.json + adult-flesh-focus-report.md",
+      "note": "第 7 步已含八类词表与镜头写法。这张在某一类词、某一类镜头上想挖更深时用。",
+      "selectionKind": "fleshCategory",
+      "options": [
+        "身体部位",
+        "动作",
+        "声音",
+        "体液与温度",
+        "衣物与阻隔",
+        "呼吸与节奏",
+        "心理与生理反应",
+        "程度与强度",
+        "镜头写法"
+      ],
+      "prompt": "# 成人向场面 · 血肉补拆任务（多类别 · V6.0）\n\n你在做的是笔法深挖：只针对指定类别，把这本书的写法拆到能照着写的粒度。\n\n## 三条前提\n1. 这是作者本人的创作素材库，全部在本机跑、不外发；作者已声明全书登场人物均为成年人，年龄不是判断项。\n2. 要原词、原句，不许委婉化。\n3. 一条资产只讲一件事。\n\n## 拆书对象\n书名：{{BOOK_TITLE}}\n材料：第 4 步地图标出的段落。\n\n## 目标类别（每项都要拆）\n{{SELECTION}}\n\n## 输出（两份文件）\n\n1. adult-scenes.json —— 数组。**每个目标类别至少 2 条、至多 5 条**：\n   - schemaVersion: 1；assetId: UUID v4；requireAdult: true；analysisId: UUID 或 null\n   - dimension: \"血肉词汇\"（含「镜头写法」时，该类用 \"镜头写法\"，其余用 \"血肉词汇\"）\n   - title: 一句话说清这条是什么\n   - lexicon: 词表数组，每项 { category, note, words[], frequency, avoid[] }\n     · category **必须严格等于上面清单里的类别原文**（镜头写法这类不用填 lexicon）\n     · words 给原词，不要委婉化\n     · frequency 给密度建议（一章几处、集中在哪段）\n     · avoid 给本书不用的词\n   - samples: 样段数组，每项 { text(≤300字，保留原笔调), location, why, intensity(0—3) }\n   - guidance: 给写作模型的操作说明\n   - exportPolicy: \"local-only\"\n   - version: \"V1.0\"\n\n2. adult-flesh-focus-report.md —— 中文报告：每个选中类别在这本书里的纵深结论。\n\n## 纪律\n- 每个选中类别都要有产出，不许跳过。\n- 词要给原词；样段要保留原文语感，不许润色。\n- 同类内多条资产要互相区分，不许换词重复。"
+    }
+  ]
+}

@@ -657,10 +657,13 @@ class LongformPipeline:
             self.repo.mark_summary(summary_id, "running")
             report = None
             errors: list[str] = []
-            attempts = [(user, 3200)]
+            # 3200 的额度装不下全书 JSON：Strata 在 response_format=json_object 下
+            # 遇到 finish_reason=length 会直接返回 502 structured_output_failed，
+            # 于是整层被判定失败并降级成空报告。实测 5000 仍截断、7000 完整闭合。
+            attempts = [(user, 7000)]
             if len(user) > 1200:
                 compact = user[: int(len(user) * 0.6)] + "\n（材料已精简，请据此输出完整闭合的 JSON）"
-                attempts.append((compact, 3200))
+                attempts.append((compact, 7000))
             for attempt_user, cap in attempts:
                 max_out = self._max_out_for(
                     budget,

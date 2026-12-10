@@ -277,7 +277,8 @@ class RewriteService:
         chars = non_space_chars(body)
         target = int(block.get("wordBudget") or 0)
         short = bool(target) and chars < int(target * SHORT_RATIO)
-        text_block = f"# 第{chapter}章 {title}\n\n{body}\n".replace(" \n", "\n")
+        heading = f"# 第{chapter}章 {title}".rstrip()
+        text_block = f"{heading}\n\n{body}\n"
         path = self.chapter_path(run_id, chapter)
         atomic_write_text(path, text_block)
         run_log.log_event(

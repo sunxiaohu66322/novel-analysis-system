@@ -1,8 +1,7 @@
-from app.prompts.longform import v1, v2
+from app.prompts.longform import v1, v2, v3
 
-# 当前生效的提示词版本。要回退到 v1，把 current 改成 v1 即可（缓存键随之变化，
-# 旧批次不会被误复用，会按 v1 重新计算）。
-current = v2
+# 当前生效的提示词版本。回退只改这一行（缓存键含版本，旧批次不会被误复用）。
+current = v3
 PROMPT_VERSION = current.PROMPT_VERSION
 
-__all__ = ["v1", "v2", "current", "PROMPT_VERSION"]
+__all__ = ["v1", "v2", "v3", "current", "PROMPT_VERSION"]

@@ -251,6 +251,7 @@ class RewriteService:
         budget = self._headroom(run)
 
         started = time.monotonic()
+        elapsed_ms = 0
         try:
             raw, _p_tokens, _c_tokens, _tps, elapsed_ms = self.pipeline._call(
                 system=system, user=user, max_tokens=budget, temperature=temperature,
@@ -263,7 +264,7 @@ class RewriteService:
             )
             return {
                 "chapter": chapter, "path": "", "chars": 0, "model": model_name,
-                "elapsed_ms": elapsed or elapsed_ms, "ok": False, "error": str(exc)[:500],
+                "elapsed_ms": elapsed, "ok": False, "error": str(exc)[:500],
             }
 
         body = _strip_heading(extract_body(raw), chapter)

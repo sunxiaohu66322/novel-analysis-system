@@ -44,6 +44,15 @@
 .lp-row{margin:8px 0}
 .lp-head{display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;gap:10px}
 .lp-head span:last-child{color:#6b665c;font-variant-numeric:tabular-nums;white-space:nowrap}
+.lf-tabs{display:flex;gap:6px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--line);margin:12px 0 10px;padding-bottom:8px}
+.lf-tab{border:1px solid var(--line);background:#fff;color:var(--quiet);padding:6px 14px;font-size:13px}
+.lf-tab:hover{border-color:var(--red);color:var(--ink)}
+.lf-tab.active{background:var(--red);border-color:var(--red);color:#fff;font-weight:700}
+.lf-tab-body{min-height:40px}
+.lf-doc{border:1px solid var(--line);background:#fff;padding:14px 16px;max-height:560px;overflow:auto;font-size:14px;line-height:1.75}
+.lf-doc b{font-weight:700}
+.lf-sub{margin-top:16px;border-top:1px dashed var(--line);padding-top:12px}
+.lf-doc table{font-size:12px}
 </style>
 </head>
 <body>
@@ -81,34 +90,83 @@
   <div class="panel"><h2>批次</h2><div style="overflow:auto;max-height:420px"><table id="batches"><thead><tr><th>#</th><th>章节</th><th>行号</th><th>Token</th><th>状态</th><th>尝试</th><th>提示 Tok</th><th>输出 Tok</th><th>t/s</th><th>切分原因</th><th>错误</th></tr></thead><tbody></tbody></table></div></div>
   <div class="panel"><h2>阶段汇总</h2><table id="summaries"><thead><tr><th>层</th><th>组</th><th>章节</th><th>状态</th></tr></thead><tbody></tbody></table></div>
   <div class="panel hidden" id="report-panel"><h2>全书报告</h2><div id="report-body" class="report"></div></div>
-  <div class="panel" id="structure-panel">
-    <h2>大纲 · 细纲 · 复写包</h2>
+  <div class="panel" id="export-panel">
+    <h2>大纲 · 细纲 · 复写包 · 人物卡</h2>
     <div class="hint" id="structure-status">选一本书后读取。</div>
+    <div id="lf-tabs" class="lf-tabs">
+      <button type="button" class="lf-tab" data-tab="outline">大纲</button>
+      <button type="button" class="lf-tab" data-tab="beats">细纲（逐章可选）</button>
+      <button type="button" class="lf-tab" data-tab="pack">复写包</button>
+      <button type="button" class="lf-tab" data-tab="cards">人物卡</button>
+      <span style="flex:1"></span>
+      <a id="lf-dl-md" class="plain" href="#" download>下载 MD</a>
+      <a id="lf-dl-json" class="plain" href="#" download>下载 JSON</a>
+    </div>
+
+    <div class="lf-tab-body" id="tab-outline">
+      <div class="row">
+        <button id="btn-outline" class="plain" type="button">生成全书大纲</button>
+        <span class="hint" id="outline-hint"></span>
+      </div>
+      <div id="outline-body" class="lf-doc">点上面的按钮生成，或上方「下载 MD」直接取文件。</div>
+    </div>
+
+    <div class="lf-tab-body hidden" id="tab-beats">
+      <div class="row">
+        <button id="btn-beats" class="plain" type="button">生成逐章细纲</button>
+        <input id="beats-filter" placeholder="可选：只生成这些章，如 1,2,5-8" style="min-width:220px">
+        <label class="field" style="min-width:180px">看第几章
+          <select id="beats-chapter"><option value="">（先选书）</option></select>
+        </label>
+        <span class="hint" id="beats-hint"></span>
+      </div>
+      <div id="beats-body" class="lf-doc">选择章号后显示该章细纲。</div>
+    </div>
+
+    <div class="lf-tab-body hidden" id="tab-pack">
+      <div class="row">
+        <button id="btn-pack" class="plain" type="button">生成复写包（给外部生成 API）</button>
+        <button id="pack-copy" class="plain" type="button">复制全局指令</button>
+        <span class="hint" id="pack-hint"></span>
+      </div>
+      <div id="pack-body" class="lf-doc">复写包把「全局指令 + 逐章细纲」打成一个可粘给外部生成 API 的文档。</div>
+    </div>
+
+    <div class="lf-tab-body hidden" id="tab-cards">
+      <div class="row">
+        <button id="btn-cards" class="plain" type="button">刷新人物卡</button>
+        <a id="cards-all-md" class="plain hidden" href="#" download>全部下载 MD</a>
+        <span class="hint" id="cards-hint">人物卡接口就绪后自动出现。</span>
+      </div>
+      <div id="cards-body" style="margin-top:8px"></div>
+    </div>
+
+    <div class="lf-sub" id="events-wrap">
+      <div class="row" style="margin-bottom:6px">
+        <span class="hint">逐章事件表（可对照大纲与细纲）</span>
+        <button id="btn-events" class="plain" type="button" style="padding:4px 10px">载入逐章事件</button>
+      </div>
+      <div id="events-body" class="hidden" style="max-height:340px;overflow:auto"></div>
+    </div>
+  </div>
+
+  <div class="panel" id="book-panel">
+    <h2>复写与成书</h2>
+    <div class="hint" id="book-status">生成本书正文用复写包驱动外部生成 API，装配成书把正文拼成 MD / TXT。</div>
     <div class="row" style="margin-top:10px">
-      <button id="btn-outline" class="plain" type="button">生成全书大纲</button>
-      <a id="outline-md" class="plain hidden" href="#" style="text-decoration:none;color:inherit">看大纲（MD）</a>
-      <a id="outline-json" class="plain hidden" href="#" style="text-decoration:none;color:inherit">大纲 JSON</a>
+      <input id="rewrite-chapters" placeholder="可选：只复写这些章，如 1,2,5-8；留空=全书" style="min-width:300px">
+      <button id="btn-rewrite" class="primary" type="button">生成本书正文（复写）</button>
+      <button id="btn-assemble" class="plain" type="button">装配成书（MD/TXT）</button>
+    </div>
+    <div class="row hidden" id="book-progress-row">
+      <div style="flex:1;min-width:240px"><div class="bar-outer"><div id="book-bar" class="bar-inner"></div></div></div>
+      <span id="book-count" class="hint" style="white-space:nowrap"></span>
     </div>
     <div class="row">
-      <button id="btn-beats" class="plain" type="button">生成逐章细纲</button>
-      <input id="beats-filter" placeholder="可选：只生成这些章，如 1,2,5-8" style="min-width:220px">
-      <a id="beats-json" class="plain hidden" href="#" style="text-decoration:none;color:inherit">细纲合集 JSON</a>
+      <a id="book-md" class="plain hidden" href="#" download>下载本书正文（MD）</a>
+      <a id="book-txt" class="plain hidden" href="#" download>下载本书正文（TXT）</a>
+      <span class="hint" id="book-hint"></span>
     </div>
-    <div class="row">
-      <button id="btn-pack" class="plain" type="button">生成复写包（给外部生成 API）</button>
-      <a id="pack-md" class="plain hidden" href="#" style="text-decoration:none;color:inherit">复写包（MD）</a>
-      <a id="pack-json" class="plain hidden" href="#" style="text-decoration:none;color:inherit">复写包 JSON</a>
-      <button id="pack-copy" class="plain" type="button">复制全局指令</button>
-    </div>
-    <div id="outline-body" class="report hidden" style="max-height:520px;overflow:auto"></div>
-    <div id="events-body" class="hidden" style="margin-top:10px;max-height:320px;overflow:auto"></div>
-    <div class="row" style="margin-top:10px">
-      <label class="field" style="min-width:180px">看细纲
-        <select id="beats-chapter"><option value="">（先选书）</option></select>
-      </label>
-      <span class="hint" id="beats-hint"></span>
-    </div>
-    <div id="beats-body" class="report hidden" style="max-height:520px;overflow:auto"></div>
   </div>
 
 </main>
@@ -381,13 +439,44 @@ $('export').onclick = async () => {
 $('book').onchange = (event) => selectBookWithStructure(event.target.value);
 
 
-// ---------------------------------------------------------------- 大纲 / 细纲 / 复写包
+// ---------------------------------------------------------------- 大纲 / 细纲 / 复写包 / 人物卡 / 复写与成书
+// 约定：本段所有函数都用 function 声明（有提升），底部统一挂事件、在 loadStructure 之后调用。
 let structureTimer = null;
+let lfTab = 'outline';
+let lfStatus = null;
+let beatsList = [];
+let cardsList = [];
+let rewriteTimer = null;
+
+const LF_TABS = ['outline', 'beats', 'pack', 'cards'];
+const LF_MD = {
+  outline: (id) => `/longform/runs/${id}/outline.md`,
+  beats: (id) => (beatsChapter() ? `/longform/runs/${id}/beats/${beatsChapter()}.md` : `/longform/runs/${id}/beats.json`),
+  pack: (id) => `/longform/runs/${id}/rewrite-pack.md`,
+  cards: (id) => `/longform/runs/${id}/cards.md`,
+};
+const LF_JSON = {
+  outline: (id) => `/longform/runs/${id}/outline.json`,
+  beats: (id) => `/longform/runs/${id}/beats.json`,
+  pack: (id) => `/longform/runs/${id}/rewrite-pack.json`,
+  cards: (id) => `/longform/runs/${id}/cards.json`,
+};
 
 function show(id, visible) {
   const node = $(id);
   if (!node) return;
   node.classList.toggle('hidden', !visible);
+}
+
+function escapeHtml(value) {
+  const node = document.createElement('div');
+  node.textContent = String(value == null ? '' : value);
+  return node.innerHTML;
+}
+
+function safeSet(id, text) {
+  const node = $(id);
+  if (node) node.textContent = String(text == null ? '' : text);
 }
 
 function parseChapters(spec) {
@@ -405,77 +494,282 @@ function parseChapters(spec) {
   return [...out].sort((a, b) => a - b);
 }
 
-async function loadStructure() {
-  if (!runId) {
-    $('structure-status').textContent = '还没有 run：先在上面开始分析。';
+function beatsChapter() {
+  const node = $('beats-chapter');
+  return node ? String(node.value || '') : '';
+}
+
+// 带状态码的文本抓取：409/404 不抛红，交给调用者按「暂未生成」处理
+async function lfText(url) {
+  const response = await fetch(api + url, { cache: 'no-store' });
+  const text = await response.text();
+  return { ok: response.ok, status: response.status, text: text || '' };
+}
+
+// 20 行出头的极简 markdown 渲染：标题 / 表格 / 列表 / 分隔线 / 段落
+function lfMd(src) {
+  const lines = String(src == null ? '' : src).replace(/\r\n?/g, '\n').split('\n');
+  const heads = ['300px 1fr', '200px 1fr', '150px 1fr', '130px 1fr', '110px 1fr'];
+  const out = [];
+  let cells = null;
+  const closeTable = () => {
+    if (!cells) return;
+    out.push('<div style="overflow:auto"><table><tbody>' + cells.join('') + '</tbody></table></div>');
+    cells = null;
+  };
+  for (const raw of lines) {
+    const line = raw.replace(/\s+$/, '');
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      const items = line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((x) => x.trim());
+      if (items.every((x) => /^:?-{2,}:?$/.test(x))) continue;
+      if (!cells) cells = [];
+      cells.push('<tr>' + items.map((x) => '<td>' + escapeHtml(x) + '</td>').join('') + '</tr>');
+      continue;
+    }
+    closeTable();
+    if (!line.trim()) continue;
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    if (h) {
+      const level = Math.min(h[1].length, 5);
+      const size = heads[level - 1] || heads[4];
+      out.push('<div style="display:grid;grid-template-columns:' + size
+        + ';gap:14px;margin:16px 0 6px;border-bottom:1px solid var(--line);padding-bottom:4px">'
+        + '<span style="color:var(--quiet);font-size:12px">' + escapeHtml(h[1]) + '</span>'
+        + '<b style="font-family:var(--serif);font-size:' + (level === 1 ? 18 : 15) + 'px">'
+        + escapeHtml(h[2]) + '</b></div>');
+      continue;
+    }
+    if (/^\s*([-*+]|\d+\.)\s+/.test(line)) {
+      const ordered = /^\s*\d+\./.test(line);
+      out.push('<div style="margin:2px 0 2px 6px">' + (ordered ? '' : '· ')
+        + escapeHtml(line.replace(/^\s*([-*+]|\d+\.)\s+/, '')) + '</div>');
+      continue;
+    }
+    if (/^>\s?/.test(line)) {
+      out.push('<div style="border-left:3px solid var(--line);padding-left:10px;color:var(--quiet)">'
+        + escapeHtml(line.replace(/^>\s?/, '')) + '</div>');
+      continue;
+    }
+    if (/^\s*(---|\*\*\*|___)\s*$/.test(line)) {
+      out.push('<hr style="border:0;border-top:1px solid var(--line);margin:14px 0">');
+      continue;
+    }
+    out.push('<div style="margin:5px 0">' + escapeHtml(line) + '</div>');
+  }
+  closeTable();
+  return out.join('') || '<div class="hint">（空）</div>';
+}
+
+function lfSetHref(id, href, visible) {
+  const node = $(id);
+  if (!node) return;
+  if (href) {
+    node.href = api + href;
+    node.setAttribute('download', '');
+    node.classList.remove('hidden');
+  } else {
+    node.classList.add('hidden');
+  }
+  if (visible === false) node.classList.add('hidden');
+}
+
+function lfSyncDownloadLinks() {
+  const tab = lfTab;
+  const md = runId ? LF_MD[tab](runId) : '';
+  const json = runId ? LF_JSON[tab](runId) : '';
+  lfSetHref('lf-dl-md', md);
+  lfSetHref('lf-dl-json', json);
+  if (tab === 'beats' && !beatsChapter()) {
+    const node = $('lf-dl-md');
+    if (node) node.title = '还没选章：下载的是细纲合集 JSON';
+  }
+}
+
+function switchTab(tab) {
+  lfTab = LF_TABS.includes(tab) ? tab : 'outline';
+  for (const name of LF_TABS) {
+    const button = document.querySelector(`.lf-tab[data-tab="${name}"]`);
+    if (button) button.classList.toggle('active', name === lfTab);
+    show('tab-' + name, name === lfTab);
+  }
+  lfSyncDownloadLinks();
+  try { localStorage.setItem('longform-tab', lfTab); } catch (e) {}
+  lfHydrate();
+}
+
+// 只刷新当前标签，失败只影响这一块
+async function lfHydrate() {
+  if (!runId) return;
+  try {
+    if (lfTab === 'outline') await lfLoadOutline();
+    else if (lfTab === 'beats') await lfLoadBeats();
+    else if (lfTab === 'pack') await lfLoadPack();
+    else if (lfTab === 'cards') await lfLoadCards();
+  } catch (err) {
+    setStatus('读取失败：' + err.message, true);
+  }
+}
+
+async function lfLoadOutline() {
+  const box = $('outline-body');
+  if (!runId) { if (box) box.textContent = '还没有 run：先开始分析。'; return; }
+  try {
+    const res = await lfText(LF_MD.outline(runId));
+    if (!res.ok) {
+      if (box) box.innerHTML = '<div class="hint">大纲还没有生成（HTTP ' + res.status + '）。点「生成全书大纲」，或在细纲页先把分析跑完。</div>';
+      safeSet('outline-hint', '');
+      return;
+    }
+    if (box) box.innerHTML = lfMd(res.text);
+    const fromStatus = lfStatus && lfStatus.outline ? lfStatus.outline : {};
+    safeSet('outline-hint', fromStatus.generatedAt ? '生成于 ' + fromStatus.generatedAt : '');
+  } catch (err) {
+    if (box) box.innerHTML = '<div class="hint">大纲读取失败：' + escapeHtml(err.message) + '</div>';
+  }
+}
+
+async function lfLoadBeatsList() {
+  const select = $('beats-chapter');
+  if (!select || !runId) return;
+  const status = lfStatus && lfStatus.beats ? lfStatus.beats : {};
+  let chapters = [];
+  if (status.exists || (status.files || 0) > 0) {
+    try {
+      const data = await getJson(`/longform/runs/${runId}/beats.json`);
+      chapters = data.chapters || [];
+    } catch (e) { chapters = []; }
+  }
+  beatsList = chapters;
+  const current = select.value;
+  select.innerHTML = '<option value="">（选择章）</option>';
+  for (const item of chapters) {
+    const option = document.createElement('option');
+    option.value = item.chapter;
+    option.textContent = `第${item.chapter}章 ${item.title || ''}`;
+    select.append(option);
+  }
+  if (current && chapters.some((c) => String(c.chapter) === String(current))) select.value = current;
+  safeSet('beats-hint', chapters.length ? `共 ${chapters.length} 章有细纲` : '还没有细纲');
+}
+
+async function lfLoadBeats() {
+  const box = $('beats-body');
+  if (!runId) { if (box) box.textContent = '还没有 run：先开始分析。'; return; }
+  await lfLoadBeatsList();
+  const chapter = beatsChapter();
+  if (!chapter) {
+    if (box) box.textContent = beatsList.length
+      ? '选一个章号看该章细纲；上方「下载 MD」在未选章时导出细纲合集 JSON。'
+      : '还没有细纲：点「生成逐章细纲」（每章一次模型调用，可用右侧输入框只生成部分章）。';
+    lfSyncDownloadLinks();
     return;
   }
   try {
-    const s = await getJson(`/longform/runs/${runId}/outline`);
-    const outline = s.outline || {};
-    const beats = s.beats || {};
-    const pack = s.rewritePack || {};
-    const running = s.running || {};
-    const bits = [
-      `逐章档案 ${s.chaptersWithProfile || 0} 章`,
-      outline.exists
-        ? `大纲 ${outline.parts} 幕${outline.degraded ? '（兜底）' : ''}`
-        : '暂无大纲',
-      beats.exists ? `细纲 ${beats.files || beats.chapters} 章` : '暂无细纲',
-      pack.exists ? `复写包 ${pack.chapters} 章` : '暂无复写包',
-    ];
-    if (running.outline || running.beats) bits.push('正在生成…');
-    if ((s.missingChapters || []).length) bits.push(`缺章 ${s.missingChapters.length}`);
-    $('structure-status').textContent = bits.join(' · ');
-
-    show('outline-md', outline.exists);
-    show('outline-json', outline.exists);
-    show('beats-json', beats.exists);
-    show('pack-md', pack.exists);
-    show('pack-json', pack.exists);
-    if (outline.exists) {
-      $('outline-md').href = `${api}/longform/runs/${runId}/outline.md`;
-      $('outline-json').href = `${api}/longform/runs/${runId}/outline.json`;
-    }
-    if (beats.exists) $('beats-json').href = `${api}/longform/runs/${runId}/beats.json`;
-    if (pack.exists) {
-      $('pack-md').href = `${api}/longform/runs/${runId}/rewrite-pack.md`;
-      $('pack-json').href = `${api}/longform/runs/${runId}/rewrite-pack.json`;
-    }
-
-    const select = $('beats-chapter');
-    if (select.options.length < 2 && (beats.files || beats.chapters)) {
-      let data = null;
-      try { data = await getJson(`/longform/runs/${runId}/beats.json`); } catch (e) {}
-      select.innerHTML = '<option value="">（选择章）</option>';
-      const chapters = (data && data.chapters) || [];
-      for (const item of chapters) {
-        const option = document.createElement('option');
-        option.value = item.chapter;
-        option.textContent = `第${item.chapter}章 ${item.title || ''}`;
-        select.append(option);
-      }
-    }
-    loadChapterEvents();
-    if (!outline.exists && !beats.exists && $('outline-body').classList.contains('hidden')) {
-      $('outline-body').textContent = s.missingChapters && s.missingChapters.length && !(s.chaptersWithProfile)
-        ? '这本书的批次结果里没有逐章档案（旧提示词跑出的 run）。用当前版本重跑分析后会补上。'
-        : '点上面的按钮生成；大纲与细纲都需要先把分析跑到完成。';
-      $('outline-body').classList.remove('hidden');
+    const res = await lfText(`/longform/runs/${runId}/beats/${chapter}.md`);
+    if (box) {
+      box.innerHTML = res.ok
+        ? lfMd(res.text)
+        : '<div class="hint">第 ' + escapeHtml(chapter) + ' 章的细纲还没有生成（HTTP ' + res.status + '）。</div>';
     }
   } catch (err) {
-    $('structure-status').textContent = '读取失败：' + err.message;
+    if (box) box.innerHTML = '<div class="hint">细纲读取失败：' + escapeHtml(err.message) + '</div>';
+  }
+  lfSyncDownloadLinks();
+}
+
+async function lfLoadPack() {
+  const box = $('pack-body');
+  if (!runId) { if (box) box.textContent = '还没有 run：先开始分析。'; return; }
+  try {
+    const res = await lfText(LF_MD.pack(runId));
+    if (box) {
+      box.innerHTML = res.ok
+        ? lfMd(res.text)
+        : '<div class="hint">复写包还没有生成（HTTP ' + res.status + '）。点「生成复写包」。</div>';
+    }
+    const status = lfStatus && lfStatus.rewritePack ? lfStatus.rewritePack : {};
+    safeSet('pack-hint', status.chapters ? `覆盖 ${status.chapters} 章` : '');
+  } catch (err) {
+    if (box) box.innerHTML = '<div class="hint">复写包读取失败：' + escapeHtml(err.message) + '</div>';
+  }
+}
+
+async function lfLoadCards() {
+  const box = $('cards-body');
+  if (!runId) { if (box) box.innerHTML = '<div class="hint">还没有 run：先开始分析。</div>'; return; }
+  let state = null;
+  try {
+    state = await getJson(`/longform/runs/${runId}/cards`);
+  } catch (err) {
+    if (box) box.innerHTML = '<div class="hint">人物卡暂未生成（接口返回：' + escapeHtml(err.message) + '）。</div>';
+    setStatus('人物卡状态不可用：' + err.message, true);
+    return;
+  }
+  const cards = (state && (state.cards || state.people || state.items)) || [];
+  cardsList = Array.isArray(cards) ? cards : [];
+  const running = !!(state && (state.running || state.job));
+  const count = state ? (state.count ?? state.total ?? cardsList.length) : 0;
+  if (!cardsList.length) {
+    if (box) box.innerHTML = '<div class="hint">'
+      + (running ? '人物卡正在生成…' : '还没有人物卡：' + escapeHtml((state && (state.message || state.detail)) || '接口已就绪但没有数据'))
+      + '</div>';
+  } else {
+    const rows = cardsList.map((c) => {
+      const name = String((c && (c.name || c.character || c.role_name)) || '');
+      const role = String((c && (c.role || c.roles)) || '');
+      const identity = String((c && (c.identity || c.identities || c.summary)) || '');
+      const missing = c && (c.missingSections ?? c.missing_sections ?? (Array.isArray(c.missing) ? c.missing.length : c.missing));
+      const pending = c && (c.pendingSections ?? c.pending_sections ?? (Array.isArray(c.pending) ? c.pending.length : c.pending));
+      return '<tr><td><b>' + escapeHtml(name) + '</b></td><td>' + escapeHtml(role)
+        + '</td><td>' + escapeHtml(identity) + '</td><td class="num">'
+        + escapeHtml(missing ?? 0) + '</td><td class="num">' + escapeHtml(pending ?? 0)
+        + '</td><td><button class="plain lf-card-view" type="button" data-name="' + escapeHtml(name)
+        + '" style="padding:3px 9px">看</button> <a class="plain" style="padding:3px 9px;text-decoration:none;color:inherit" download href="'
+        + api + '/longform/runs/' + runId + '/cards/' + encodeURIComponent(name) + '.md">下载 MD</a></td></tr>';
+    }).join('');
+    if (box) box.innerHTML = '<table><thead><tr><th>名字</th><th>角色</th><th>身份</th>'
+      + '<th>缺节数</th><th>待确认数</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table>';
+  }
+  lfSetHref('cards-all-md', cardsList.length ? LF_MD.cards(runId) : '');
+  safeSet('cards-hint', cardsList.length ? `共 ${cardsList.length} 人${running ? ' · 仍在生成' : ''}` : (count ? String(count) : ''));
+  // 卡片被点开时看单卡
+  document.querySelectorAll('.lf-card-view').forEach((button) => {
+    button.onclick = () => lfViewCard(button.getAttribute('data-name'));
+  });
+}
+
+async function lfViewCard(name) {
+  if (!runId || !name) return;
+  const box = $('cards-body');
+  try {
+    const res = await lfText(`/longform/runs/${runId}/cards/${encodeURIComponent(name)}.md`);
+    if (!res.ok) {
+      setStatus(`人物卡「${name}」暂未生成（HTTP ${res.status}）。`, true);
+      return;
+    }
+    const holder = document.createElement('div');
+    holder.className = 'lf-doc';
+    holder.style.marginTop = '12px';
+    holder.innerHTML = '<div class="row" style="margin-bottom:6px"><b>' + escapeHtml(name)
+      + '</b><button class="plain" type="button" id="lf-card-close" style="padding:3px 10px">收起</button></div>'
+      + lfMd(res.text);
+    if (box) box.append(holder);
+    const close = $('lf-card-close');
+    if (close) close.onclick = () => holder.remove();
+  } catch (err) {
+    setStatus('读取人物卡失败：' + err.message, true);
   }
 }
 
 async function loadChapterEvents() {
   const box = $('events-body');
-  if (!runId) { box.innerHTML = ''; return; }
+  if (!runId) { if (box) box.innerHTML = ''; return; }
+  if (box) box.innerHTML = '<div class="hint" style="padding:6px 0">读取中…</div>';
   try {
     const data = await getJson(`/longform/runs/${runId}/chapters.json`);
     const chapters = data.chapters || [];
     if (!chapters.length) {
-      box.innerHTML = '<div class="hint" style="padding:6px 0">还没有逐章档案。</div>';
+      if (box) box.innerHTML = '<div class="hint" style="padding:6px 0">还没有逐章档案。</div>';
       return;
     }
     const head = '<div class="hint" style="padding:6px 0">逐章事件表（共 ' + chapters.length
@@ -489,19 +783,44 @@ async function loadChapterEvents() {
         + escapeHtml((c.persons || []).join('、')) + '</td><td style="min-width:240px">' + chips
         + '</td><td class="num">' + ((c.beats || []).length) + '</td></tr>';
     }).join('');
-    box.innerHTML = head + rows + '</tbody></table>';
-    box.classList.remove('hidden');
+    if (box) box.innerHTML = head + rows + '</tbody></table>';
+    show('events-body', true);
   } catch (err) {
-    box.innerHTML = '<div class="hint" style="padding:6px 0">逐章档案不可用：'
+    if (box) box.innerHTML = '<div class="hint" style="padding:6px 0">逐章档案不可用：'
       + escapeHtml(err.message) + '</div>';
-    box.classList.remove('hidden');
+    show('events-body', true);
   }
 }
 
-function escapeHtml(value) {
-  const node = document.createElement('div');
-  node.textContent = String(value == null ? '' : value);
-  return node.innerHTML;
+async function loadStructure() {
+  if (!runId) {
+    safeSet('structure-status', '还没有 run：先在上面开始分析。');
+    lfSyncDownloadLinks();
+    return;
+  }
+  try {
+    const s = await getJson(`/longform/runs/${runId}/outline`);
+    lfStatus = s || {};
+    const outline = lfStatus.outline || {};
+    const beats = lfStatus.beats || {};
+    const pack = lfStatus.rewritePack || {};
+    const running = lfStatus.running || {};
+    const bits = [
+      `逐章档案 ${lfStatus.chaptersWithProfile || 0} 章`,
+      outline.exists ? `大纲 ${outline.parts} 幕${outline.degraded ? '（兜底）' : ''}` : '暂无大纲',
+      beats.exists ? `细纲 ${beats.files || beats.chapters || 0} 章` : '暂无细纲',
+      pack.exists ? `复写包 ${pack.chapters || 0} 章` : '暂无复写包',
+    ];
+    if (running.outline || running.beats) bits.push('正在生成…');
+    if ((lfStatus.missingChapters || []).length) bits.push(`缺章 ${lfStatus.missingChapters.length}`);
+    safeSet('structure-status', bits.join(' · '));
+    lfSyncDownloadLinks();
+    await lfHydrate();
+    await loadChapterEvents();
+  } catch (err) {
+    safeSet('structure-status', '读取失败：' + err.message);
+    setStatus('大纲状态读取失败：' + err.message, true);
+  }
 }
 
 async function waitJob(kind, doneCheck, onTick) {
@@ -511,24 +830,78 @@ async function waitJob(kind, doneCheck, onTick) {
     const s = await getJson(`/longform/runs/${runId}/outline`);
     if (onTick) onTick(s);
     const running = s.running || {};
-    if (!running[kind]) {
-      return s;
-    }
+    if (!running[kind]) return s;
   }
   throw new Error('等待超时');
 }
 
+// ---------------------------------------------------------------- 复写与成书
+function bookProgress(state) {
+  const total = Number((state && (state.total ?? state.totalChapters ?? state.chapters_total)) || 0);
+  const done = Number(state && (state.done ?? state.completed ?? state.chaptersDone
+    ?? (Array.isArray(state.chapters) ? state.chapters.filter((c) => c && (c.status === 'done' || c.done)).length : 0)) || 0);
+  const failed = Number((state && (state.failed ?? state.chaptersFailed)) || 0);
+  const status = String((state && (state.status || state.state)) || '');
+  return { total, done, failed, status };
+}
+
+function renderBookState(state) {
+  const info = bookProgress(state);
+  const row = $('book-progress-row');
+  if (row) row.classList.toggle('hidden', !info.total && !info.status);
+  const percent = info.total ? Math.min(100, Math.round((100 * info.done) / info.total)) : (info.status === 'completed' ? 100 : 0);
+  const bar = $('book-bar');
+  if (bar) bar.style.width = percent + '%';
+  safeSet('book-count', `${info.done}/${info.total || '—'} 章${info.failed ? ' · 失败 ' + info.failed : ''}`
+    + (info.status ? ' · ' + info.status : ''));
+  safeSet('book-status', info.status
+    ? `复写状态：${info.status} · 已完成 ${info.done}/${info.total || '?'} 章`
+    : '生成本书正文用复写包驱动外部生成 API，装配成书把正文拼成 MD / TXT。');
+  const finished = info.status === 'completed' || (info.total > 0 && info.done >= info.total);
+  lfSetHref('book-md', runId && finished ? `/longform/runs/${runId}/book.md` : '');
+  lfSetHref('book-txt', runId && finished ? `/longform/runs/${runId}/book.txt` : '');
+  return finished;
+}
+
+async function refreshBook() {
+  const idNow = runId;
+  if (!idNow) { safeSet('book-status', '还没有 run：先开始分析。'); return; }
+  let state = null;
+  try {
+    state = await getJson(`/longform/runs/${idNow}/rewrite`);
+  } catch (err) {
+    safeSet('book-hint', '复写状态暂不可用：' + err.message);
+    if (rewriteTimer) { clearInterval(rewriteTimer); rewriteTimer = null; }
+    return;
+  }
+  if (idNow !== runId) return;
+  const finished = renderBookState(state);
+  if (finished && rewriteTimer) { clearInterval(rewriteTimer); rewriteTimer = null; }
+}
+
+function startBookPolling() {
+  if (!rewriteTimer) rewriteTimer = setInterval(() => { refreshBook(); }, 5000);
+}
+
+// ---------------------------------------------------------------- 事件绑定
+function lfPickTabFromStorage() {
+  let saved = '';
+  try { saved = localStorage.getItem('longform-tab') || ''; } catch (e) {}
+  return LF_TABS.includes(saved) ? saved : 'outline';
+}
+
+document.querySelectorAll('.lf-tab').forEach((button) => {
+  button.onclick = () => switchTab(button.getAttribute('data-tab'));
+});
+
 $('btn-outline').onclick = async () => {
-  if (!runId) return;
+  if (!runId) { setStatus('先选一本书。', true); return; }
   $('btn-outline').disabled = true;
   try {
     await getJson(`/longform/runs/${runId}/outline`, { method: 'POST' });
-    $('structure-status').textContent = '大纲生成中…';
+    safeSet('structure-status', '大纲生成中…');
     await waitJob('outline', null, null);
     await loadStructure();
-    const text = await (await fetch(`${api}/longform/runs/${runId}/outline.md`)).text();
-    $('outline-body').textContent = text;
-    $('outline-body').classList.remove('hidden');
   } catch (err) {
     setStatus('大纲生成失败：' + err.message, true);
   } finally {
@@ -537,15 +910,16 @@ $('btn-outline').onclick = async () => {
 };
 
 $('btn-beats').onclick = async () => {
-  if (!runId) return;
+  if (!runId) { setStatus('先选一本书。', true); return; }
   const wanted = parseChapters($('beats-filter').value);
   $('btn-beats').disabled = true;
   try {
     const query = wanted.length ? `?chapters=${wanted.join(',')}` : '';
     await getJson(`/longform/runs/${runId}/beats${query}`, { method: 'POST' });
-    $('structure-status').textContent = `细纲生成中…（${wanted.length ? wanted.length + ' 章' : '全部章节'}，每章一次模型调用）`;
+    safeSet('structure-status', `细纲生成中…（${wanted.length ? wanted.length + ' 章' : '全部章节'}，每章一次模型调用）`);
     await waitJob('beats', null, (s) => {
-      $('structure-status').textContent = `细纲生成中… 已完成 ${s.beats && s.beats.files ? s.beats.files : 0} 章`;
+      const beats = (s && s.beats) || {};
+      safeSet('structure-status', `细纲生成中… 已完成 ${beats.files || beats.chapters || 0} 章`);
     });
     await loadStructure();
   } catch (err) {
@@ -556,11 +930,11 @@ $('btn-beats').onclick = async () => {
 };
 
 $('btn-pack').onclick = async () => {
-  if (!runId) return;
+  if (!runId) { setStatus('先选一本书。', true); return; }
   $('btn-pack').disabled = true;
   try {
     const pack = await getJson(`/longform/runs/${runId}/rewrite-pack`, { method: 'POST' });
-    $('structure-status').textContent = `复写包已生成：${pack.chapters} 章`;
+    safeSet('structure-status', `复写包已生成：${pack.chapters || 0} 章`);
     await loadStructure();
   } catch (err) {
     setStatus('复写包生成失败：' + err.message, true);
@@ -570,7 +944,7 @@ $('btn-pack').onclick = async () => {
 };
 
 $('pack-copy').onclick = async () => {
-  if (!runId) return;
+  if (!runId) { setStatus('先选一本书。', true); return; }
   try {
     const pack = await getJson(`/longform/runs/${runId}/rewrite-pack.json`);
     await navigator.clipboard.writeText(pack.globalPrompt || '');
@@ -580,23 +954,65 @@ $('pack-copy').onclick = async () => {
   }
 };
 
-$('beats-chapter').onchange = async (event) => {
-  if (!runId || !event.target.value) return;
+$('btn-cards').onclick = async () => {
+  if (!runId) { setStatus('先选一本书。', true); return; }
+  try { await lfLoadCards(); } catch (err) { setStatus('人物卡读取失败：' + err.message, true); }
+};
+
+$('btn-events').onclick = () => { loadChapterEvents(); };
+
+$('beats-chapter').onchange = async () => {
+  lfSyncDownloadLinks();
+  try { await lfLoadBeats(); } catch (err) { setStatus('读取细纲失败：' + err.message, true); }
+};
+
+$('btn-rewrite').onclick = async () => {
+  if (!runId) { setStatus('先选一本书。', true); return; }
+  const wanted = parseChapters($('rewrite-chapters').value);
+  $('btn-rewrite').disabled = true;
   try {
-    const text = await (await fetch(`${api}/longform/runs/${runId}/beats/${event.target.value}.md`)).text();
-    $('beats-body').textContent = text;
-    $('beats-body').classList.remove('hidden');
+    const query = wanted.length ? `?chapters=${wanted.join(',')}` : '';
+    const payload = await getJson(`/longform/runs/${runId}/rewrite${query}`, { method: 'POST' });
+    safeSet('book-hint', `已提交复写：${wanted.length ? wanted.length + ' 章' : '全书'}`);
+    renderBookState(payload);
+    startBookPolling();
+    setStatus('复写任务已提交，进度每 5 秒刷新一次。');
   } catch (err) {
-    setStatus('读取细纲失败：' + err.message, true);
+    setStatus('复写提交失败：' + err.message, true);
+    safeSet('book-hint', '复写接口暂不可用：' + err.message);
+  } finally {
+    $('btn-rewrite').disabled = false;
   }
 };
 
-// 选书 / 切 run 后刷新结构区
+$('btn-assemble').onclick = async () => {
+  if (!runId) { setStatus('先选一本书。', true); return; }
+  $('btn-assemble').disabled = true;
+  try {
+    await getJson(`/longform/runs/${runId}/assemble`, { method: 'POST' });
+    safeSet('book-hint', '装配进行中，完成后出现 MD / TXT 下载。');
+    startBookPolling();
+    setTimeout(() => { refreshBook(); }, 1500);
+  } catch (err) {
+    setStatus('装配失败：' + err.message, true);
+    safeSet('book-hint', '装配接口暂不可用：' + err.message);
+  } finally {
+    $('btn-assemble').disabled = false;
+  }
+};
+
+// 选书 / 切 run 后刷新结构区（整块 try，单块失败不影响其它）
 async function selectBookWithStructure(bookId) {
-  await selectBook(bookId);
-  await loadStructure();
-  await loadChapterEvents();
+  try { await selectBook(bookId); } catch (err) { setStatus('选书失败：' + err.message, true); }
+  lfStatus = null;
+  beatsList = [];
+  cardsList = [];
+  try { await loadStructure(); } catch (err) { setStatus('结构区刷新失败：' + err.message, true); }
+  try { await loadChapterEvents(); } catch (err) {}
+  try { await refreshBook(); } catch (err) {}
 }
+
+switchTab(lfPickTabFromStorage());
 
 loadModel();
 loadBooks();

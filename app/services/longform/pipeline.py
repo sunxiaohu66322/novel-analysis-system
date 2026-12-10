@@ -36,7 +36,7 @@ from sqlalchemy import text
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = prompts.v1.PROMPT_VERSION
+PROMPT_VERSION = prompts.current.PROMPT_VERSION
 
 _OVERFLOW_PATTERNS = re.compile(
     r"context|n_ctx|too\s*(?:long|large|many)|exceed|overflow|length|max_tokens|token",
@@ -268,7 +268,8 @@ class LongformPipeline:
             self._map_stage(run_id)
             if self._wait_if_paused(run_id) != "running":
                 return
-            self.repo.set_status(run_id, "running", stage="l2")
+                self.repo.set_status(run_id, "running", stage="l2")
+            self._persist_chapter_index(run_id)
             self._l2_stage(run_id)
             if self._wait_if_paused(run_id) != "running":
                 return
@@ -310,7 +311,7 @@ class LongformPipeline:
                               run_id=run_id)
             return
         body = str(batch.get("body") or "")
-        user = prompts.v1.MAP_USER_TEMPLATE.format(
+        user = prompts.current.MAP_USER_TEMPLATE.format(
             chapter_start=batch["chapter_start"],
             chapter_end=batch["chapter_end"],
             token_count=batch["token_count"],
@@ -320,7 +321,7 @@ class LongformPipeline:
             cover_to=round(100 * ((int(batch["batch_index"]) + 1) / max(1, int(run.get("total_batches") or 1))), 1),
             body=body,
         )
-        prompt_tokens = self.counter.count(prompts.v1.MAP_SYSTEM) + self.counter.count(user)
+        prompt_tokens = self.counter.count(prompts.current.MAP_SYSTEM) + self.counter.count(user)
         max_out = int(budget.get("output_reserve") or 2000)
         prompt_limit = int(budget.get("max_prompt") or 0)
         # /tokenize 不可用时是估算值，不能据此收缩批次；真实口径也留 12% 容差，
@@ -334,7 +335,7 @@ class LongformPipeline:
         max_attempts = int(getattr(self.settings, "longan_max_attempts", 2) or 2)
         try:
             raw, p_tokens, c_tokens, tps, elapsed_ms = self._call(
-                system=prompts.v1.MAP_SYSTEM, user=user, max_tokens=max_out,
+                system=prompts.current.MAP_SYSTEM, user=user, max_tokens=max_out,
                 temperature=float(run.get("temperature") or 0.25),
             )
         except Exception as exc:  # noqa: BLE001 - 分类处理
@@ -451,6 +452,25 @@ class LongformPipeline:
                           f"批次 {batch['batch_index']} {reason} → 拆成 {len(drafts)} 批重跑",
                           run_id=run_id)
 
+    def _persist_chapter_index(self, run_id: int) -> None:
+        """把逐章档案拼成连续章节表并落盘，供大纲 / 细纲复用。"""
+
+        try:
+            from app.services.longform.outline_service import chapter_index, save
+
+            chapters, missing = chapter_index(self._completed_batches(run_id))
+            if not chapters:
+                return
+            save(self.settings.data_converted_dir, f"run-{run_id}", "chapters.json", {
+                "schemaVersion": 1,
+                "runId": run_id,
+                "chapterCount": len(chapters),
+                "missingChapters": missing,
+                "chapters": chapters,
+            })
+        except Exception:  # noqa: BLE001 - 索引落盘失败不影响主流程
+            logger.warning("longform_chapter_index_failed", extra={"run_id": run_id}, exc_info=True)
+
     # ---------------------------------------------------------------- L2
     def _completed_batches(self, run_id: int) -> list[dict[str, Any]]:
         return [b for b in self.repo.list_batches(run_id)
@@ -501,28 +521,28 @@ class LongformPipeline:
             existing = self.repo.summary_by_key(run_id, 2, group_index) or {}
             if existing.get("status") == "completed" and existing.get("input_hash") == digest:
                 continue
-            user = prompts.v1.L2_USER_TEMPLATE.format(
+            user = prompts.current.L2_USER_TEMPLATE.format(
                 chapter_start=group[0]["chapter_start"], chapter_end=group[-1]["chapter_end"],
                 batch_count=len(group), body=payload,
             )
             self.repo.mark_summary(summary_id, "running")
             try:
                 raw, _, _, _, _ = self._call(
-                    system=prompts.v1.L2_SYSTEM, user=user,
+                    system=prompts.current.L2_SYSTEM, user=user,
                     max_tokens=self._max_out_for(
                         budget,
-                        self.counter.count(prompts.v1.L2_SYSTEM) + self.counter.count(user),
+                        self.counter.count(prompts.current.L2_SYSTEM) + self.counter.count(user),
                     ),
                     temperature=float(run.get("temperature") or 0.25),
                 )
             except Exception as exc:  # noqa: BLE001
                 retry_tokens = self._max_out_for(
                     budget,
-                    self.counter.count(prompts.v1.L2_SYSTEM) + self.counter.count(user),
+                    self.counter.count(prompts.current.L2_SYSTEM) + self.counter.count(user),
                 )
                 try:
                     raw, _, _, _, _ = self._call(
-                        system=prompts.v1.L2_SYSTEM, user=user,
+                        system=prompts.current.L2_SYSTEM, user=user,
                         max_tokens=retry_tokens,
                         temperature=float(run.get("temperature") or 0.25),
                     )
@@ -571,17 +591,17 @@ class LongformPipeline:
                 input_hash=digest, prompt_version=PROMPT_VERSION,
                 model_fingerprint=self.fingerprint,
             )
-            user = prompts.v1.L2_USER_TEMPLATE.format(
+            user = prompts.current.L2_USER_TEMPLATE.format(
                 chapter_start=part[0]["chapter_start"], chapter_end=part[-1]["chapter_end"],
                 batch_count=len(part), body=payload,
             )
             self.repo.mark_summary(summary_id, "running")
             try:
                 raw, _, _, _, _ = self._call(
-                    system=prompts.v1.L2_SYSTEM, user=user,
+                    system=prompts.current.L2_SYSTEM, user=user,
                     max_tokens=self._max_out_for(
                         budget,
-                        self.counter.count(prompts.v1.L2_SYSTEM) + self.counter.count(user),
+                        self.counter.count(prompts.current.L2_SYSTEM) + self.counter.count(user),
                     ),
                     temperature=float(run.get("temperature") or 0.25),
                 )
@@ -637,7 +657,7 @@ class LongformPipeline:
         for batch in self._completed_batches(run_id):
             covered += int(batch["chapter_end"]) - int(batch["chapter_start"]) + 1
         covered = min(covered, total_chapters) if total_chapters else covered
-        user = prompts.v1.L3_USER_TEMPLATE.format(
+        user = prompts.current.L3_USER_TEMPLATE.format(
             total_chapters=total_chapters, covered_chapters=covered,
             coverage=f"{coverage:.1%}", stage_count=len(stages), body=payload,
         )
@@ -667,12 +687,12 @@ class LongformPipeline:
             for attempt_user, cap in attempts:
                 max_out = self._max_out_for(
                     budget,
-                    self.counter.count(prompts.v1.L3_SYSTEM) + self.counter.count(attempt_user),
+                    self.counter.count(prompts.current.L3_SYSTEM) + self.counter.count(attempt_user),
                     cap=cap,
                 )
                 try:
                     raw, _, _, _, _ = self._call(
-                        system=prompts.v1.L3_SYSTEM, user=attempt_user,
+                        system=prompts.current.L3_SYSTEM, user=attempt_user,
                         max_tokens=max_out,
                         temperature=float(run.get("temperature") or 0.25),
                     )

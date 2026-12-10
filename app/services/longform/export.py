@@ -122,7 +122,7 @@ def build_style_analysis(
     evidence_pool: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     digest = json.dumps(_report_digest(report), ensure_ascii=False)
-    user = prompts.v1.STYLE_USER_TEMPLATE.format(
+    user = prompts.current.STYLE_USER_TEMPLATE.format(
         title=book.get("title") or "",
         origin=f"本地 TXT/MD 正文，源文件 SHA-256 {run.get('source_hash')}",
         file_hash=run.get("source_hash") or "",
@@ -138,7 +138,7 @@ def build_style_analysis(
             + "\n（材料已精简：conclusions 6 条、evidence 5 条、samples 4 条即可，必须输出闭合 JSON）"
         )
         try:
-            raw = _call(llm, system=prompts.v1.STYLE_SYSTEM, user=body,
+            raw = _call(llm, system=prompts.current.STYLE_SYSTEM, user=body,
                         max_tokens=_output_room(run, prompt_tokens, cap=2600))
         except Exception as exc:  # noqa: BLE001
             errors.append(str(exc)[:200])
@@ -272,17 +272,17 @@ def build_method_assets(
     run: dict[str, Any],
     per_call: int = 4,
 ) -> list[dict[str, Any]]:
-    dimensions = prompts.v1.METHOD_DIMENSIONS
+    dimensions = prompts.current.METHOD_DIMENSIONS
     digest = json.dumps(_report_digest(report), ensure_ascii=False)
     assets: list[dict[str, Any]] = []
     missing: list[str] = []
     for start in range(0, len(dimensions), per_call):
         chunk = dimensions[start:start + per_call]
-        user = prompts.v1.METHOD_USER_TEMPLATE.format(
+        user = prompts.current.METHOD_USER_TEMPLATE.format(
             dimensions="、".join(chunk), report=digest,
         )
         try:
-            raw = _call(llm, system=prompts.v1.METHOD_SYSTEM, user=user,
+            raw = _call(llm, system=prompts.current.METHOD_SYSTEM, user=user,
                         max_tokens=_output_room(run, len(user) // 2 + 400, cap=2600))
         except Exception:  # noqa: BLE001 - 单组失败不毁掉整包
             missing.extend(chunk)

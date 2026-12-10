@@ -42,6 +42,15 @@ const makeNode = (id) => {
       contains(c) { return this._s.has(c); },
     },
     append(...kids) { this.children.push(...kids); },
+    get options() {
+      if (!this._options) {
+        const self = this;
+        self._options = { get length() {
+          const n = (self.innerHTML || "").split("<option").length - 1; return n;
+        } };
+      }
+      return this._options;
+    },
     remove() {},
     setAttribute(k, v) { this.attrs[k] = v; },
     getAttribute(k) { return this.attrs[k]; },
@@ -102,7 +111,7 @@ const sleep = (ms) => new Promise((r) => global.setTimeout(r, ms));
   try { vm.runInContext(js, sandbox, { filename: 'longform.html' }); }
   catch (err) { errors.push('boot: ' + err.message); }
 
-  await sleep(200);
+  await new Promise((r) => global.setTimeout(r, 400)); console.log("SYSBAR", document.getElementById("sysbar").textContent, "BOOKHTML", document.getElementById("book").innerHTML.length);console.log("TRACE", JSON.stringify(log.slice(0,6)), JSON.stringify(document.getElementById("book").value), JSON.stringify(sandbox.runId));
   const node = (n) => document.getElementById(n);
   const check = [];
 

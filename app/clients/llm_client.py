@@ -258,7 +258,7 @@ class OpenAICompatibleClient(JsonLLMClient):
             options.max_retries
             if options.max_retries is not None else self.max_retries
         )
-        for attempt in range(max_retries + 1):
+        for attempt in range(max_retries + 2):
             post_kwargs: dict[str, Any] = {"json": payload}
             if options.timeout_seconds is not None:
                 post_kwargs["timeout"] = options.timeout_seconds
@@ -278,6 +278,13 @@ class OpenAICompatibleClient(JsonLLMClient):
                         "模型实例已崩溃（409）：显存不足，Magnitude 停止了该模型。"
                         "请换用更小的量化/模型，或降低上下文。"
                     ) from exc
+                # 网关（Strata / LiteLLM 等）在 json_object 模式下遇到
+                # finish_reason=length 会回 502/503 structured_output_failed。
+                # 这类失败换成普通文本模式再试一次，JSON 由 extract_json_object 从正文里取。
+                if payload.get("response_format") and status_code in {400, 422, 500, 502, 503}:
+                    payload.pop("response_format", None)
+                    logger.warning("structured_fallback", extra={"status": status_code})
+                    continue
                 retryable = status_code in {408, 429} or status_code >= 500
                 if not retryable or attempt >= max_retries:
                     raise StorageError(f"LLM request failed: {exc}") from exc

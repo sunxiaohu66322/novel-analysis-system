@@ -19,6 +19,7 @@ from app.prompts import longform as prompts
 from app.services import run_log
 from app.services.longform import export as lf_export
 from app.services.longform import pipeline as lf_pipeline
+from app.services.longform.pipeline import discover_endpoints
 from app.services.longform.tokens import (
     TokenCounter,
     model_fingerprint,
@@ -28,6 +29,20 @@ from app.services.longform.tokens import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["longform"])
+
+# 端点探测缓存：每次探测都要打真实请求，页面 5 秒一刷会把模型打死
+_RUNTIME_CACHE: dict[str, Any] = {"at": 0.0, "value": None}
+_RUNTIME_TTL = 300.0
+
+
+def cached_runtime(settings) -> dict[str, Any]:
+    import time as _time
+
+    now = _time.time()
+    if _RUNTIME_CACHE["value"] is None or now - _RUNTIME_CACHE["at"] > _RUNTIME_TTL:
+        _RUNTIME_CACHE["value"] = probe_runtime(settings.llm_base_url)
+        _RUNTIME_CACHE["at"] = now
+    return _RUNTIME_CACHE["value"]
 
 
 def build_longform_client(settings: Settings) -> Any:
@@ -88,7 +103,7 @@ def _payload(engine: Any, run: dict[str, Any]) -> dict[str, Any]:
 def longform_model(settings: Settings = Depends(get_app_settings)) -> dict[str, Any]:
     """读取 llama.cpp 真实运行参数（不假设宣传上下文等于可用上下文）。"""
 
-    runtime = probe_runtime(settings.llm_base_url)
+    runtime = cached_runtime(settings)
     summary = runtime.get("summary") or {}
     budget = usable_prompt_budget(
         int(summary.get("n_ctx") or 0),
@@ -105,6 +120,10 @@ def longform_model(settings: Settings = Depends(get_app_settings)) -> dict[str, 
         "fingerprint": model_fingerprint(summary),
         "tokenizer": counter.info(),
         "token_sample": {"text": sample, "tokens": sample_tokens},
+        "endpoints": [
+            {k: v for k, v in item.items() if k != "models"}
+            for item in discover_endpoints(settings)
+        ],
         "configured": {
             "llm_base_url": settings.llm_base_url,
             "llm_model": settings.llm_model,

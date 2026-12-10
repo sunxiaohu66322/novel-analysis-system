@@ -464,12 +464,13 @@ def pipeline_json(
     return JSONResponse(_pipeline_payload(repository, settings, run_id)["payload"])
 
 
-@router.get("/longform/runs/{run_id}/pipeline.md", response_class=PlainTextResponse)
+@router.get("/longform/runs/{run_id}/pipeline.md", response_class=PlainTextResponse,
+            response_model=None)
 def pipeline_md(
     run_id: int,
     repository: PostgresRepository = Depends(get_repository),
     settings: Settings = Depends(get_app_settings),
-) -> FileResponse | PlainTextResponse:
+) -> Any:
     result = _pipeline_payload(repository, settings, run_id)
     path = Path(result["saved"]["md"])
     if path.is_file():

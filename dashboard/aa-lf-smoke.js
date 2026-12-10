@@ -79,7 +79,7 @@ const document = {
     const m = /data-tab="([^"]+)"/.exec(sel);
     return m ? document.getElementById('tabbtn-' + m[1]) : makeNode('sel:' + sel);
   },
-  qsa(sel) {
+  querySelectorAll(sel) {
     if (sel === '.lf-tab') return ['outline', 'beats', 'pack', 'cards'].map((t) => document.getElementById('tabbtn-' + t));
     return [];
   },
@@ -115,8 +115,7 @@ const rt = global.setTimeout;
 const sleep = (ms) => new Promise((r) => rt(r, ms));
 
 (async () => {
-  try { vm.runInContext(js, sandbox, { filename: 'longform.html' }); } catch (e) {}
-  catch (err) { errors.push('boot: ' + err.message); console.log('BOOTERR', err.stack.split('\n').slice(0,3).join(' | ')); }
+  try { vm.runInContext(js, sandbox, { filename: 'longform.html' }); } catch (err) { errors.push('boot: ' + err.message); console.log('BOOTERR', err.stack.split('\n').slice(0,3).join(' | ')); }
 
   sandbox.loadModel(); sandbox.loadBooks(); await sleep(400); if (0) console.log("APPENDLOG", JSON.stringify(appendLog.slice(0,5)));console.log("SYSBAR", document.getElementById("sysbar").textContent, "BOOKHTML", document.getElementById("book").innerHTML.length);console.log("TRACE", JSON.stringify(log.slice(0,6)), JSON.stringify(document.getElementById("book").value), JSON.stringify(sandbox.runId));
   const node = (n) => document.getElementById(n);

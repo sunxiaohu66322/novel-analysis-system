@@ -24,7 +24,7 @@ router = APIRouter(tags=["chain-page"])
 @router.get("/chain", include_in_schema=False)
 def chain_page() -> FileResponse:
     return FileResponse(
-        Path(__file__).resolve().parents[2] / "dashboard" / "chain.html",
+        Path(__file__).resolve().parents[1] / "dashboard" / "chain.html",
         headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
     )
 

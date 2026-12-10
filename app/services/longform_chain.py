@@ -79,7 +79,16 @@ class ChainService:
             ).scalar_one()
         return int(row)
 
+    def _ensure(self) -> None:
+        """查询前确保表存在：迁移没跑过也不会 503。"""
+
+        if getattr(self, '_ready', False):
+            return
+        self.ensure_table()
+        self._ready = True
+
     def get(self, pipeline_id: int) -> dict[str, Any] | None:
+        self._ensure()
         with self.engine.connect() as connection:
             row = connection.execute(
                 text("select * from longform_pipelines where id = :id"), {"id": pipeline_id},
@@ -87,6 +96,7 @@ class ChainService:
         return dict(row) if row else None
 
     def latest(self, book_id: int) -> dict[str, Any] | None:
+        self._ensure()
         with self.engine.connect() as connection:
             row = connection.execute(
                 text("select * from longform_pipelines where book_id = :b order by id desc limit 1"),

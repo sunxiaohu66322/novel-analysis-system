@@ -6,7 +6,7 @@ const src = fs.readFileSync(dir + 'aa-lf-smoke.js', 'utf8');
 const feedSrc = src.slice(src.indexOf('const feed = {'), src.indexOf('\n};', src.indexOf('const feed = {')) + 3);
 const start = src.indexOf('const appendLog = [];');
 const end = src.indexOf('vm.createContext(sandbox);');
-const fakeDom = src.slice(start, end);
+let fakeDom = src.slice(start, end).replace(/setTimeout: \(\) => 1,/, "setTimeout: (fn) => global.setTimeout(fn, 0),");
 
 const probe = [
   '(async () => {',
@@ -20,25 +20,25 @@ const probe = [
   '  ok("大纲渲染标题+表格", /<table>/.test(document.getElementById("outline-body").innerHTML) && /第一幕/.test(document.getElementById("outline-body").innerHTML));',
   '  ok("下载MD→outline.md", String(href("lf-dl-md")).endsWith("/longform/runs/11/outline.md"));',
   '  switchTab("beats");',
-  '  await new Promise((r) => setTimeout2(r, 200));',
+  '  await new Promise((r) => waitLater(r, 200));',
   '  const selHtml = document.getElementById("beats-chapter").innerHTML || "";',
   '  ok("细纲下拉含两章", selHtml.includes("第1章") && selHtml.includes("第2章"));',
   '  document.getElementById("beats-chapter").value = "1";',
   '  await document.getElementById("beats-chapter").onchange();',
-  '  await new Promise((r) => setTimeout2(r, 150));',
+  '  await new Promise((r) => waitLater(r, 150));',
   '  ok("细纲正文渲染", /第1章/.test(document.getElementById("beats-body").innerHTML));',
   '  ok("下载MD→beats/1.md", String(href("lf-dl-md")).endsWith("/beats/1.md"));',
   '  switchTab("pack");',
-  '  await new Promise((r) => setTimeout2(r, 200));',
+  '  await new Promise((r) => waitLater(r, 200));',
   '  ok("复写包渲染", /复写包/.test(document.getElementById("pack-body").innerHTML));',
   '  switchTab("cards");',
-  '  await new Promise((r) => setTimeout2(r, 250));',
+  '  await new Promise((r) => waitLater(r, 250));',
   '  ok("人物卡表格", /张三/.test(document.getElementById("cards-body").innerHTML) && /李四/.test(document.getElementById("cards-body").innerHTML));',
   '  ok("全部下载MD→cards.md", String(href("cards-all-md")).endsWith("/cards.md"));',
   '  await document.getElementById("btn-rewrite").onclick();',
   '  ok("复写进度2/5", /2\\/5/.test(txt("book-count")));',
   '  await document.getElementById("btn-assemble").onclick();',
-  '  await new Promise((r) => setTimeout2(r, 100));',
+  '  await new Promise((r) => waitLater(r, 100));',
   '  ok("装配失败不抛且hint有内容", (txt("book-hint") || "").length > 0);',
   '  ok("状态栏有最新消息", (txt("status") || "").length > 0);',
   '  console.log("RESULT pass=" + pass + " fail=" + fail);',
@@ -47,7 +47,7 @@ const probe = [
 ].join('\n');
 
 const run = 'const vm = require("vm");\nconst pageJs = ' + JSON.stringify(pageJs) + ';\n' + feedSrc + '\n' + fakeDom +
-  '\nconst setTimeout2 = global.setTimeout;\n' +
+  '\nconst waitLater = (fn) => realTimeout(fn, 0);\n' +
   'vm.createContext(sandbox);\n' +
   'try { vm.runInContext(pageJs, sandbox, {filename:"lf"}); } catch(e){ console.log("BOOT", e.stack.split("\\n").slice(0,4).join(" | ")); }\n' +
   'const probe = ' + JSON.stringify(probe) + ';\n' +

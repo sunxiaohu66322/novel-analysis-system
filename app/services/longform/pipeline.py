@@ -246,7 +246,12 @@ class LongformPipeline:
         return str(self.settings.data_converted_dir)
 
     def _budget(self, run: dict[str, Any]) -> dict[str, int]:
-        ctx = int(run.get("ctx_size") or self.n_ctx or 0)
+        run_ctx = int(run.get("ctx_size") or 0)
+        # 端点真实上下文优先：run 里记的可能是旧配置（曾从 65536 改到 16384）
+        if self.n_ctx:
+            ctx = min(run_ctx, self.n_ctx) if run_ctx else self.n_ctx
+        else:
+            ctx = run_ctx
         assumed = False
         if not ctx:
             ctx = 32768  # 端点没给 ctx 时按 32k 起算；真实上限仍由调用错误暴露

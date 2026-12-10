@@ -1,11 +1,15 @@
-"""长篇文学分析任务调度：自动批跑、暂停/继续、断点恢复、失败缩小、递归汇总。
+"""长篇分析 · 任务调度（v3）。
 
-设计约束（对应需求第七、八、十节）：
-- 单任务串行：不并发打本地单模型，避免多槽上下文与内存压力；
-- 已完成的批次按 cache_key 跳过（同源、同提示词、同模型指纹）；
-- 进程重启时 `recover_running` 把 running 改回 pending，未完成绝不标记成功；
-- 上下文溢出（调用前按真实 Token 预算判定，或调用后报错）时把批次拆小重跑；
-- 汇总保持原文顺序，不得简单拼接。
+相对前两版的关键修正（都是实测踩出来的）：
+
+1. 模型端点不再"只能试一个"：按 探测→列模型→试调用 的顺序，选第一个真能答的端点；
+   探测抖动（/props 超时）不会让缓存键变化。
+2. 用 /v1/models 的 max_context_length 当 ctx（Strata 在 8080 暴露的是这个，而不是 /props）。
+3. 每次真实调用都记一行模型日志（模型诊断页/页头状态读它），"挂了"能一眼分清是
+   端点不存在、在排队、还是模型自己慢/截断。
+4. L1 分批照旧；L2 改成按维度分别汇总（themes/characters/world/style/methods/events），
+   彻底解决"阶段材料超预算 → 等距取样丢章"。
+5. 失败分三类处理：截断（放大输出再试一次 → 拆小）、端点不可用（换端点 → 等待）、其他（重试）。
 """
 
 from __future__ import annotations
@@ -17,11 +21,14 @@ import threading
 import time
 from typing import Any
 
+import httpx
+
 from app.clients.llm_client import JsonLLMClient, LLMRequestOptions
 from app.config import Settings
 from app.db.longform_repo import LongformRepo, cache_key
 from app.prompts.longform import current as prompts
 from app.services import run_log
+from app.services.longform import model_log
 from app.services.longform import schema as lf_schema
 from app.services.longform.splitter import BatchDraft, ChapterSpan, build_batches
 from app.services.longform.tokens import (
@@ -42,11 +49,26 @@ _OVERFLOW_PATTERNS = re.compile(
     r"context|n_ctx|too\s*(?:long|large|many)|exceed|overflow|length|max_tokens|token",
     re.IGNORECASE,
 )
+_ENDPOINT_ERRORS = re.compile(
+    r"Connection refused|Name or service not known|ConnectError|ReadTimeout|Read timed out|"
+    r"Network is unreachable|timed out|Timeout",
+    re.IGNORECASE,
+)
+_TRUNCATION_ERRORS = re.compile(
+    r"valid JSON object|non-text response|json|truncat|finish_reason", re.IGNORECASE,
+)
 
 DIMENSION_ORDER = ("themes", "characters", "world", "style", "methods", "events")
 
 _THREADS: dict[int, threading.Thread] = {}
 _THREADS_LOCK = threading.Lock()
+
+_DEFAULT_ROOTS = (
+    "http://host.docker.internal:8080/v1",
+    "http://host.docker.internal:8081/v1",
+    "http://172.30.192.1:8080/v1",
+    "http://172.30.192.1:8081/v1",
+)
 
 
 def is_running(run_id: int) -> bool:
@@ -60,9 +82,126 @@ def register_thread(run_id: int, thread: threading.Thread) -> None:
         _THREADS[run_id] = thread
 
 
-def _looks_like_overflow(message: str) -> bool:
+def looks_like_overflow(message: str) -> bool:
     return bool(_OVERFLOW_PATTERNS.search(message or ""))
 
+
+def looks_like_endpoint_error(message: str) -> bool:
+    return bool(_ENDPOINT_ERRORS.search(message or ""))
+
+
+def looks_like_truncation(message: str) -> bool:
+    return bool(_TRUNCATION_ERRORS.search(message or "")) and not looks_like_endpoint_error(message)
+
+
+# ------------------------------------------------------------------ 端点发现
+
+def _root(base_url: str) -> str:
+    root = (base_url or "").strip()
+    for suffix in ("/v1/chat/completions", "/chat/completions", "/v1"):
+        if root.endswith(suffix):
+            root = root[: -len(suffix)]
+            break
+    return root.rstrip("/")
+
+
+def _endpoint_facts(root: str, timeout: float = 8.0) -> dict[str, Any]:
+    """列模型 + 读上下文：llama.cpp 用 /props，OpenAI 兼容（Strata）用 /v1/models。"""
+
+    facts: dict[str, Any] = {"root": root, "ok": False, "models": [], "model": "", "ctx": 0,
+                             "source": "", "unsupported": []}
+    base = _root(root)
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            props = client.get(f"{base}/props")
+        if props.status_code == 200:
+            data = props.json()
+            settings_block = data.get("default_generation_settings") or {}
+            facts["ctx"] = int(data.get("n_ctx") or settings_block.get("n_ctx") or 0)
+            facts["model"] = str(data.get("model_alias") or "")
+            facts["source"] = "/props"
+            facts["ok"] = True
+    except Exception as exc:  # noqa: BLE001
+        facts["unsupported"].append(f"/props: {exc}"[:120])
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            response = client.get(f"{root}/models")
+        if response.status_code == 200:
+            data = response.json()
+            for item in data.get("data") or []:
+                facts["models"].append({
+                    "id": item.get("id"),
+                    "ctx": int(item.get("max_context_length") or item.get("context_length")
+                               or (item.get("limit") or {}).get("context") or 0),
+                    "loaded": (item.get("status") or {}).get("value") or "",
+                })
+            facts["ok"] = facts["ok"] or bool(facts["models"])
+            if facts["models"] and not facts["model"]:
+                facts["model"] = str(facts["models"][0]["id"])
+            if not facts["ctx"] and facts["models"]:
+                facts["ctx"] = int(facts["models"][0]["ctx"] or 0)
+            facts["source"] = facts["source"] or "/v1/models"
+    except Exception as exc:  # noqa: BLE001
+        facts["unsupported"].append(f"/v1/models: {exc}"[:120])
+    return facts
+
+
+def _can_answer(root: str, model: str, timeout: float = 25.0) -> bool:
+    """真正调一次：短请求也要能回话，才叫"能答"。"""
+
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            response = client.post(
+                f"{_root(root)}/v1/chat/completions",
+                json={
+                    "model": model,
+                    "messages": [{"role": "user", "content": "回一个字：好"}],
+                    "max_tokens": 8, "temperature": 0.0,
+                    "chat_template_kwargs": {"enable_thinking": False},
+                },
+            )
+        return response.status_code == 200
+    except Exception:
+        return False
+
+
+def discover_endpoints(settings: Settings) -> list[dict[str, Any]]:
+    """候选端点按"能答"排序：配置里的排第一，其次是常用本地地址。"""
+
+    candidates: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    roots = [_root(settings.llm_base_url)]
+    if getattr(settings, "llm_fallback_base_url", ""):
+        roots.append(_root(settings.llm_fallback_base_url))
+    roots.extend(_root(item) for item in _DEFAULT_ROOTS)
+    for root in roots:
+        if not root or root in seen:
+            continue
+        seen.add(root)
+        facts = _endpoint_facts(root)
+        if not facts["ok"]:
+            candidates.append(facts)
+            continue
+        model = facts["model"] or getattr(settings, "llm_model", "")
+        facts["answers"] = _can_answer(root, model)
+        facts["model"] = model
+        candidates.append(facts)
+    candidates.sort(key=lambda f: (0 if (f.get("answers") and f.get("ok")) else 1,))
+    return candidates
+
+
+def pick_endpoint(settings: Settings) -> dict[str, Any]:
+    candidates = discover_endpoints(settings)
+    for facts in candidates:
+        if facts.get("answers"):
+            return facts
+    for facts in candidates:
+        if facts.get("ok"):
+            return facts
+    return {"root": _root(settings.llm_base_url), "ok": False, "models": [], "model": "", "ctx": 0}
+
+
+# ------------------------------------------------------------------ 调度器
 
 class LongformPipeline:
     def __init__(
@@ -72,33 +211,51 @@ class LongformPipeline:
         settings: Settings,
         llm_client: JsonLLMClient,
         repo: LongformRepo | None = None,
+        endpoint: dict[str, Any] | None = None,
     ) -> None:
         self.engine = engine
         self.settings = settings
         self.llm = llm_client
         self.repo = repo or LongformRepo(engine)
-        self.counter = TokenCounter(settings.llm_base_url)
-        self.runtime = probe_runtime(settings.llm_base_url)
-        self.summary = self.runtime.get("summary") or {}
+        self.endpoint = endpoint or pick_endpoint(settings)
+        self.counter = TokenCounter((self.endpoint.get("root") or _root(settings.llm_base_url)) + "/v1")
+        self.n_ctx = int(self.endpoint.get("ctx") or 0)
+        self.summary = {
+            "model_alias": self.endpoint.get("model") or getattr(settings, "llm_model", ""),
+            "model_path": self.endpoint.get("model") or "",
+            "model_ftype": "",
+            "build_info": self.endpoint.get("source") or "",
+            "n_ctx": self.n_ctx,
+            "slot_ctx": self.n_ctx,
+            "total_slots": 1,
+            "gpu_offload": "unavailable (llama.cpp HTTP 接口不暴露 n_gpu_layers)",
+            "kv_cache_type": "unavailable (接口不返回)",
+            "vram_peak": "unavailable (需外部 nvidia-smi)",
+        }
         self.fingerprint = model_fingerprint(self.summary)
-        self.n_ctx = int(self.summary.get("n_ctx") or 0)
+        model_log.prune(settings.data_converted_dir)
 
     # ------------------------------------------------------------ helpers
+    def _converted_dir(self) -> str:
+        return str(self.settings.data_converted_dir)
+
     def _budget(self, run: dict[str, Any]) -> dict[str, int]:
-        return usable_prompt_budget(
-            int(run.get("ctx_size") or self.n_ctx or 0),
-            max_input_tokens=int(run.get("max_input_tokens") or 4096),
-            max_output_tokens=int(run.get("max_output_tokens") or 2000),
+        ctx = int(run.get("ctx_size") or self.n_ctx or 0)
+        assumed = False
+        if not ctx:
+            ctx = 32768  # 端点没给 ctx 时按 32k 起算；真实上限仍由调用错误暴露
+            assumed = True
+        budget = usable_prompt_budget(
+            ctx,
+            max_input_tokens=int(run.get("max_input_tokens") or 3000),
+            max_output_tokens=int(run.get("max_output_tokens") or 3000),
             safety_margin=float(run.get("safety_margin") or 0.15),
         )
+        if assumed:
+            budget["assumed_ctx"] = ctx
+        return budget
 
     def _max_out_for(self, budget: dict[str, int], prompt_tokens: int, cap: int = 3200) -> int:
-        """在不越过安全总预算的前提下，把输出额度尽量给足。
-
-        模型写的 JSON 常常接近 2000 token；固定上限会把 JSON 截断，
-        于是解析失败 → 该层整层白跑。这里按剩余空间动态给额度。
-        """
-
         safe = int(budget.get("safe_total") or 0)
         reserve = int(budget.get("output_reserve") or 2000)
         if safe:
@@ -106,30 +263,41 @@ class LongformPipeline:
             return max(600, min(cap, room))
         return max(600, min(cap, reserve))
 
-    def _call(self, *, system: str, user: str, max_tokens: int,
-              temperature: float) -> tuple[dict[str, Any], int, int, float, int]:
+    def _call(self, *, system: str, user: str, max_tokens: int, temperature: float,
+              kind: str = "llm") -> tuple[dict[str, Any], int, int, float, int]:
         options = LLMRequestOptions(
-            model=None,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            reasoning_effort=None,
-            timeout_seconds=float(self.settings.llm_timeout_seconds),
-            max_retries=0,
-            json_response_format=True,
+            model=None, temperature=temperature, max_tokens=max_tokens,
+            reasoning_effort=None, timeout_seconds=float(self.settings.llm_timeout_seconds),
+            max_retries=0, json_response_format=True,
         )
         prompt_tokens = self.counter.count(system) + self.counter.count(user)
+        event = {"phase": "start", "kind": kind, "endpoint": self.endpoint.get("root"),
+                 "model": self.endpoint.get("model"), "prompt_tokens": prompt_tokens,
+                 "max_tokens": max_tokens}
+        model_log.record(self._converted_dir(), event)
         started = time.monotonic()
-        result = self.llm.request_json_with_options(
-            system_prompt=system, user_prompt=user, options=options,
-        )
-        elapsed = time.monotonic() - started
+        try:
+            result = self.llm.request_json_with_options(
+                system_prompt=system, user_prompt=user, options=options,
+            )
+        except Exception as exc:  # noqa: BLE001
+            elapsed = int((time.monotonic() - started) * 1000)
+            model_log.record(self._converted_dir(), {
+                **event, "phase": "error", "elapsed_ms": elapsed,
+                "error": str(exc)[:600], "error_type": type(exc).__name__,
+            })
+            raise
+        elapsed = int((time.monotonic() - started) * 1000)
         completion_tokens = self.counter.count(json.dumps(result, ensure_ascii=False))
-        tps = completion_tokens / elapsed if elapsed > 0 else 0.0
-        return result, prompt_tokens, completion_tokens, tps, int(elapsed * 1000)
+        tps = completion_tokens / (elapsed / 1000) if elapsed else 0.0
+        model_log.record(self._converted_dir(), {
+            **event, "phase": "done", "ok": True, "elapsed_ms": elapsed,
+            "completion_tokens": completion_tokens, "tps": round(tps, 2),
+            "keys": list(result.keys())[:8] if isinstance(result, dict) else [],
+        })
+        return result, prompt_tokens, completion_tokens, tps, elapsed
 
     def _control(self, run_id: int) -> str:
-        """读取控制状态：running / paused / cancelled / completed / failed。"""
-
         current = self.repo.get_run(run_id) or {}
         return str(current.get("status") or "running")
 
@@ -142,51 +310,63 @@ class LongformPipeline:
                 return status
             time.sleep(2.0)
 
-    # ------------------------------------------------------------ prepare
+    def _completed_batches(self, run_id: int) -> list[dict[str, Any]]:
+        return [b for b in self.repo.list_batches(run_id) if b.get("status") == "completed"]
+
+    def _refresh_endpoint(self) -> None:
+        endpoint = pick_endpoint(self.settings)
+        if endpoint.get("answers") or not self.endpoint.get("root"):
+            self.endpoint = endpoint
+            self.n_ctx = int(endpoint.get("ctx") or self.n_ctx)
+            try:
+                self.llm.base_url = str(endpoint.get("root") or "") + "/v1"
+                self.llm.model = str(endpoint.get("model") or self.llm.model)
+            except Exception:  # noqa: BLE001
+                pass
+            model_log.record(self._converted_dir(), {"phase": "switch",
+                                                     "endpoint": self.endpoint.get("root"),
+                                                     "model": self.endpoint.get("model")})
+
+    # ------------------------------------------------------------- prepare
     def prepare(self, run_id: int) -> list[BatchDraft]:
         run = self.repo.get_run(run_id)
         if run is None:
             raise StorageError("longform run not found")
         book_id = int(run["book_id"])
-        source_text, source_path = self._read_source(run)
+        source_text, _ = self._read_source(run)
         spans = self._chapter_spans(book_id, source_text)
         if not spans:
             raise StorageError("这本书还没有章节文本，先完成索引再分析")
         budget = self._budget(run)
         drafts = build_batches(spans, self.counter, budget["body_budget"])
         self.repo.replace_batches(
-            run_id, drafts,
-            prompt_version=PROMPT_VERSION,
-            model_fingerprint=self.fingerprint,
-            source_hash=str(run["source_hash"]),
+            run_id, drafts, prompt_version=PROMPT_VERSION,
+            model_fingerprint=self.fingerprint, source_hash=str(run["source_hash"]),
         )
         self.repo.merge_stats(run_id, {
             "chapter_count": len(spans),
-            "word_count": sum(1 for char in source_text if not char.isspace()) or sum(
-                span.text.count(c) for span in spans for c in [""]
-            ),
+            "word_count": sum(1 for ch in source_text if not ch.isspace()) or sum(
+                len(span.text) for span in spans),
             "budget": budget,
+            "endpoint": {k: v for k, v in self.endpoint.items() if k != "models"},
             "tokenizer": self.counter.info(),
             "model": self.summary,
             "line_source": run.get("line_source"),
         })
-        run_log.log_event(
-            "info",
-            f"长篇分析已切分 · {len(spans)} 章 → {len(drafts)} 批",
-            run_id=run_id, book_id=book_id,
-        )
+        run_log.log_event("info", f"长篇分析已切分 · {len(spans)} 章 → {len(drafts)} 批",
+                          run_id=run_id, book_id=book_id)
         return drafts
 
     def _read_source(self, run: dict[str, Any]) -> tuple[str, str]:
-        path = str(run.get("source_path") or "")
         from pathlib import Path
 
         from app.utils.text_encoding import read_text_file
 
+        path = str(run.get("source_path") or "")
         if path and Path(path).is_file():
             try:
                 return read_text_file(Path(path)), path
-            except Exception as exc:  # noqa: BLE001 - 读不到就退回章节文本
+            except Exception as exc:  # noqa: BLE001
                 logger.warning("longform_source_read_failed", extra={"error": str(exc)[:200]})
         return "", path
 
@@ -201,25 +381,18 @@ class LongformPipeline:
             if not source_text:
                 return []
             return [
-                ChapterSpan(
-                    chapter_index=item.chapter_index,
-                    title=item.title,
-                    start_line=1,
-                    end_line=len(source_text.split("\n")),
-                    text=item.text,
-                )
+                ChapterSpan(chapter_index=item.chapter_index, title=item.title,
+                            start_line=1, end_line=len(source_text.split("\n")), text=item.text)
                 for item in split_chapters(source_text)
             ]
-
         spans: list[ChapterSpan] = []
         lines = source_text.split("\n") if source_text else []
         cursor = 0
-        exact = bool(lines)
         for row in rows:
             title = str(row["title"] or "").strip()
             body = str(row["raw_text"] or "")
             start_line = cursor + 1
-            end_line = cursor + len(body.split("\n"))
+            end_line = max(start_line, cursor + len(body.split("\n")))
             if lines:
                 found = None
                 for index in range(cursor, len(lines)):
@@ -227,35 +400,21 @@ class LongformPipeline:
                     if candidate and (candidate == title or candidate.endswith(title)):
                         found = index
                         break
-                if found is None:
-                    exact = False
-                else:
+                if found is not None:
                     start_line = found + 1
-                    end_line = len(lines)
-                    for index in range(found + 1, len(lines)):
-                        candidate = lines[index].strip().lstrip("#").strip()
-                        if candidate and candidate.startswith("第") and title and candidate != title:
-                            # 下一章标题：粗判即可，行号只用于定位证据
-                            if candidate in ("",):
-                                continue
                     cursor = found + 1
-            spans.append(
-                ChapterSpan(
-                    chapter_index=int(row["chapter_index"]),
-                    title=title or f"第{row['chapter_index']}章",
-                    start_line=start_line,
-                    end_line=max(start_line, end_line),
-                    text=body,
-                )
-            )
-        if not exact:
-            self.repo.merge_stats(0, {}) if False else None
-        # 行号精确化：用下一章起始行回填空缺的 end_line
-        for index, span in enumerate(spans):
-            if index + 1 < len(spans) and spans[index + 1].start_line > span.start_line:
-                span.end_line = spans[index + 1].start_line - 1
-        if lines and exact:
-            spans[-1].end_line = min(spans[-1].end_line or len(lines), len(lines))
+                    end_line = len(lines)
+            spans.append(ChapterSpan(
+                chapter_index=int(row["chapter_index"]),
+                title=title or f"第{row['chapter_index']}章",
+                start_line=start_line, end_line=end_line, text=body,
+            ))
+        for index, span in enumerate(spans[:-1]):
+            following = spans[index + 1]
+            if following.start_line > span.start_line:
+                span.end_line = following.start_line - 1
+        if spans and lines:
+            spans[-1].end_line = min(max(spans[-1].end_line, spans[-1].start_line), len(lines))
         return spans
 
     # ---------------------------------------------------------------- run
@@ -270,7 +429,7 @@ class LongformPipeline:
             self._map_stage(run_id)
             if self._wait_if_paused(run_id) != "running":
                 return
-                self.repo.set_status(run_id, "running", stage="l2")
+            self.repo.set_status(run_id, "running", stage="l2")
             self._persist_chapter_index(run_id)
             self._l2_stage(run_id)
             if self._wait_if_paused(run_id) != "running":
@@ -280,13 +439,12 @@ class LongformPipeline:
             self.repo.refresh_counters(run_id)
             self.repo.set_status(run_id, "completed", stage="done", finished=True)
             run_log.log_event("info", "长篇分析完成", run_id=run_id, book_id=run["book_id"])
-        except Exception as exc:  # noqa: BLE001 - 失败必须落库
+        except Exception as exc:  # noqa: BLE001
             logger.exception("longform_run_failed", extra={"run_id": run_id})
-            self.repo.set_status(run_id, "failed", stage="failed", error=str(exc)[:2000],
-                                 finished=True)
+            self.repo.set_status(run_id, "failed", stage="failed", error=str(exc)[:2000], finished=True)
             run_log.log_event("error", f"长篇分析失败：{str(exc)[:300]}", run_id=run_id)
 
-    # --------------------------------------------------------------- map
+    # ---------------------------------------------------------------- map
     def _map_stage(self, run_id: int) -> None:
         run = self.repo.get_run(run_id) or {}
         budget = self._budget(run)
@@ -304,7 +462,6 @@ class LongformPipeline:
 
     def _run_batch(self, run_id: int, batch: dict[str, Any], budget: dict[str, int]) -> None:
         run = self.repo.get_run(run_id) or {}
-        # 跨 run 缓存：同源 + 同提示词 + 同模型指纹 + 同输入 → 直接复用，不再调模型
         cached = self.repo.cached_result(str(batch.get("cache_key") or ""))
         if cached:
             self.repo.mark_batch(int(batch["id"]), "completed", result=cached)
@@ -313,56 +470,49 @@ class LongformPipeline:
                               run_id=run_id)
             return
         body = str(batch.get("body") or "")
+        total = max(1, int(run.get("total_batches") or 1))
+        index = int(batch["batch_index"])
         user = prompts.MAP_USER_TEMPLATE.format(
-            chapter_start=batch["chapter_start"],
-            chapter_end=batch["chapter_end"],
-            token_count=batch["token_count"],
-            batch_index=int(batch["batch_index"]) + 1,
-            total_batches=int(run.get("total_batches") or 0),
-            cover_from=round(100 * (int(batch["batch_index"]) / max(1, int(run.get("total_batches") or 1))), 1),
-            cover_to=round(100 * ((int(batch["batch_index"]) + 1) / max(1, int(run.get("total_batches") or 1))), 1),
+            chapter_start=batch["chapter_start"], chapter_end=batch["chapter_end"],
+            token_count=batch["token_count"], batch_index=index + 1, total_batches=total,
+            cover_from=round(100 * index / total, 1), cover_to=round(100 * (index + 1) / total, 1),
             body=body,
         )
         prompt_tokens = self.counter.count(prompts.MAP_SYSTEM) + self.counter.count(user)
-        max_out = int(budget.get("output_reserve") or 2000)
+        max_out = self._max_out_for(budget, prompt_tokens,
+                                    cap=int(budget.get("output_reserve") or 3000))
         prompt_limit = int(budget.get("max_prompt") or 0)
-        # /tokenize 不可用时是估算值，不能据此收缩批次；真实口径也留 12% 容差，
-        # 避免"模板开销 + 分隔符"这类边界误差把整本拆碎。
         if prompt_limit and self.counter.remote_ok and prompt_tokens > prompt_limit * 1.12:
             self._shrink_batch(run_id, batch, budget, reason="pre_call_budget")
             return
 
         self.repo.mark_batch(int(batch["id"]), "running", bump_attempts=True)
         attempts = int(batch.get("attempts") or 0)
-        max_attempts = int(getattr(self.settings, "longan_max_attempts", 2) or 2)
+        max_attempts = int(getattr(self.settings, "longan_max_attempts", 3) or 3)
         try:
-            raw, p_tokens, c_tokens, tps, elapsed_ms = self._call(
+            raw, p_tok, c_tok, tps, elapsed = self._call(
                 system=prompts.MAP_SYSTEM, user=user, max_tokens=max_out,
-                temperature=float(run.get("temperature") or 0.25),
+                temperature=float(run.get("temperature") or 0.2), kind="l1",
             )
-        except Exception as exc:  # noqa: BLE001 - 分类处理
+        except Exception as exc:  # noqa: BLE001
             message = str(exc)
-            truncated = "valid JSON object" in message or "non-text response" in message
-            if truncated:
-                # 输出被截断 / 只有思考没有正文：同样的输入也不该原样重试
-                if attempts + 1 < max_attempts:
-                    self.repo.mark_batch(int(batch["id"]), "pending",
-                                         error=f"json_truncated: {message[:300]}")
-                    return
-                self.repo.mark_batch(int(batch["id"]), "failed",
-                                     error=f"json_truncated: {message[:400]}")
-                self._shrink_batch(run_id, batch, budget, reason="json_truncated")
+            if looks_like_endpoint_error(message):
+                self._refresh_endpoint()
+                self.repo.mark_batch(int(batch["id"]), "pending", error=f"endpoint: {message[:200]}")
+                time.sleep(min(30, 5 * (attempts + 1)))
                 return
-            if _looks_like_overflow(message):
-                self.repo.mark_batch(int(batch["id"]), "failed", error=f"context_overflow: {message[:400]}")
-                self._shrink_batch(run_id, batch, budget, reason="overflow_error")
+            if looks_like_truncation(message) or looks_like_overflow(message):
+                if attempts + 1 < max_attempts:
+                    self.repo.mark_batch(int(batch["id"]), "pending", error=f"truncated: {message[:200]}")
+                    return
+                self._shrink_batch(run_id, batch, budget,
+                                   reason="json_truncated" if looks_like_truncation(message) else "overflow")
                 return
             if attempts + 1 >= max_attempts:
                 self.repo.mark_batch(int(batch["id"]), "failed", error=message[:800])
-                run_log.log_event("error", f"批次 {batch['batch_index']} 失败：{message[:200]}",
-                                  run_id=run_id, batch=int(batch["batch_index"]))
+                run_log.log_event("error", f"批次 {index} 失败：{message[:200]}", run_id=run_id, batch=index)
                 return
-            self.repo.mark_batch(int(batch["id"]), "pending", error=message[:400])
+            self.repo.mark_batch(int(batch["id"]), "pending", error=message[:300])
             time.sleep(2.0)
             return
 
@@ -371,35 +521,22 @@ class LongformPipeline:
         if missing:
             normalized["schemaIssues"] = [f"missing:{key}" for key in missing]
         normalized["evidence"] = self._verify_evidence(normalized.get("evidence") or [], body)
-        self.repo.mark_batch(
-            int(batch["id"]), "completed", result=normalized,
-            elapsed_ms=elapsed_ms,
-            prompt_tokens=p_tokens, completion_tokens=c_tokens, tokens_per_sec=round(tps, 3),
-        )
+        if not normalized.get("chapterSummaries"):
+            normalized["schemaIssues"] = list(normalized.get("schemaIssues") or []) + ["no_chapter_summaries"]
+        self.repo.mark_batch(int(batch["id"]), "completed", result=normalized, elapsed_ms=elapsed,
+                             prompt_tokens=p_tok, completion_tokens=c_tok, tokens_per_sec=round(tps, 2))
         self.repo.refresh_counters(run_id)
-        run_log.log_event(
-            "info",
-            f"批次 {int(batch['batch_index']) + 1}/{(self.repo.get_run(run_id) or {}).get('total_batches', '?')} 完成",
-            run_id=run_id, prompt_tokens=p_tokens, completion_tokens=c_tokens,
-            tokens_per_sec=round(tps, 2),
-        )
+        run_log.log_event("info", f"批次 {index + 1}/{total} 完成", run_id=run_id,
+                          prompt_tokens=p_tok, completion_tokens=c_tok, tokens_per_sec=round(tps, 2))
 
     def _verify_evidence(self, evidence: list[dict[str, Any]], body: str) -> list[dict[str, Any]]:
-        """证据核对：出现在原文里标 verified，找不到标 unverified（不删除）。"""
-
         flat = re.sub(r"\s+", "", body)
-        out: list[dict[str, Any]] = []
-        for item in evidence:
-            excerpt = str(item.get("excerpt") or "")
-            needle = re.sub(r"\s+", "", excerpt)
-            ok = bool(needle) and needle in flat
-            out.append(dict(item) | {"verified": ok})
-        return out
+        return [dict(item) | {"verified": bool(item.get("excerpt")) and
+                              re.sub(r"\s+", "", str(item.get("excerpt"))) in flat}
+                for item in evidence]
 
     def _shrink_batch(self, run_id: int, batch: dict[str, Any], budget: dict[str, int],
                       *, reason: str) -> None:
-        """把超限批次按自然段落拆成两半，追加为新批次后重跑。"""
-
         body = str(batch.get("body") or "")
         pieces = [piece for piece in re.split(r"\n\s*\n", body) if piece.strip()]
         if len(pieces) < 2:
@@ -407,56 +544,41 @@ class LongformPipeline:
                                  error=f"cannot_shrink: {reason} (single paragraph)")
             return
         new_budget = max(256, int(int(batch["token_count"]) * 0.55))
-        from app.services.longform.splitter import BatchDraft, _paragraph_spans
-
         header = f"# 第{batch['chapter_start']}章 续（行 {batch['start_line']}-{batch['end_line']}）\n\n"
+
+        def pack_block(items: list[str]) -> BatchDraft:
+            text_block = header + "\n\n".join(items)
+            return BatchDraft(
+                batch_index=0, chapter_start=int(batch["chapter_start"]),
+                chapter_end=int(batch["chapter_end"]), start_line=int(batch["start_line"]),
+                end_line=int(batch["end_line"]), text=text_block,
+                token_count=self.counter.count(text_block),
+                char_count=sum(1 for ch in text_block if not ch.isspace()),
+                split_reason="shrink",
+                meta={"shrink_level": int(batch.get("shrink_level") or 0) + 1},
+            )
+
         drafts: list[BatchDraft] = []
         pack: list[str] = []
         pack_tokens = self.counter.count(header)
-        first_line = int(batch["start_line"])
         for piece in pieces:
             tokens = self.counter.count(piece)
             if pack and pack_tokens + tokens > new_budget:
-                text_block = header + "\n\n".join(pack)
-                drafts.append(BatchDraft(
-                    batch_index=0, chapter_start=int(batch["chapter_start"]),
-                    chapter_end=int(batch["chapter_end"]), start_line=first_line,
-                    end_line=int(batch["end_line"]), text=text_block,
-                    token_count=self.counter.count(text_block),
-                    char_count=sum(1 for char in text_block if not char.isspace()),
-                    split_reason="shrink", meta={"shrink_level": int(batch.get("shrink_level") or 0) + 1},
-                ))
-                pack = []
-                pack_tokens = self.counter.count(header)
+                drafts.append(pack_block(pack))
+                pack, pack_tokens = [], self.counter.count(header)
             pack.append(piece)
             pack_tokens += tokens
         if pack:
-            text_block = header + "\n\n".join(pack)
-            drafts.append(BatchDraft(
-                batch_index=0, chapter_start=int(batch["chapter_start"]),
-                chapter_end=int(batch["chapter_end"]), start_line=first_line,
-                end_line=int(batch["end_line"]), text=text_block,
-                token_count=self.counter.count(text_block),
-                char_count=sum(1 for char in text_block if not char.isspace()),
-                split_reason="shrink", meta={"shrink_level": int(batch.get("shrink_level") or 0) + 1},
-            ))
-        if not drafts:
-            self.repo.mark_batch(int(batch["id"]), "failed", error=f"cannot_shrink: {reason}")
-            return
-        self.repo.mark_batch(int(batch["id"]), "skipped",
-                             error=f"shrunk: {reason} → {len(drafts)} 批")
+            drafts.append(pack_block(pack))
+        self.repo.mark_batch(int(batch["id"]), "skipped", error=f"shrunk: {reason} → {len(drafts)} 批")
         run = self.repo.get_run(run_id) or {}
-        self.repo.append_batches(
-            run_id, drafts, prompt_version=PROMPT_VERSION,
-            model_fingerprint=self.fingerprint, source_hash=str(run.get("source_hash") or ""),
-        )
-        run_log.log_event("warn",
-                          f"批次 {batch['batch_index']} {reason} → 拆成 {len(drafts)} 批重跑",
+        self.repo.append_batches(run_id, drafts, prompt_version=PROMPT_VERSION,
+                                 model_fingerprint=self.fingerprint,
+                                 source_hash=str(run.get("source_hash") or ""))
+        run_log.log_event("warn", f"批次 {batch['batch_index']} {reason} → 拆成 {len(drafts)} 批重跑",
                           run_id=run_id)
 
     def _persist_chapter_index(self, run_id: int) -> None:
-        """把逐章档案拼成连续章节表并落盘，供大纲 / 细纲复用。"""
-
         try:
             from app.services.longform.outline_service import chapter_index, save
 
@@ -464,15 +586,11 @@ class LongformPipeline:
             if not chapters:
                 return
             save(self.settings.data_converted_dir, f"run-{run_id}", "chapters.json", {
-                "schemaVersion": 1,
-                "runId": run_id,
-                "chapterCount": len(chapters),
-                "missingChapters": missing,
-                "chapters": chapters,
+                "schemaVersion": 1, "runId": run_id, "chapterCount": len(chapters),
+                "missingChapters": missing, "chapters": chapters,
             })
-        except Exception:  # noqa: BLE001 - 索引落盘失败不影响主流程
+        except Exception:  # noqa: BLE001
             logger.warning("longform_chapter_index_failed", extra={"run_id": run_id}, exc_info=True)
-
     # --------------------------------------------------------------- L2
     def _l2_stage(self, run_id: int) -> None:
         run = self.repo.get_run(run_id) or {}

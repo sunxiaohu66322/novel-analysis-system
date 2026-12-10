@@ -505,31 +505,27 @@ class LongformPipeline:
                 + (f"｜对白:{c.get('_speech')}" if c.get("_speech") else "")
                 for c in group
             )
-            point_payload = "\n".join(
-                b.get("_point") or "" for b in batches
-                if int(b.get("chapter_start") or 0) <= end and int(b.get("chapter_end") or 0) >= start
-            )
             self._run_dimensions(run_id, run, budget, group, batch_range=(
                 group_index * group_size, min(len(chapters), (group_index + 1) * group_size) - 1),
-                chapter_text=payload, point_text=point_payload)
+                chapter_text=payload)
 
     def _run_dimensions(self, run_id: int, run: dict[str, Any], budget: dict[str, int],
                         group: list[dict[str, Any]], *, batch_range: tuple[int, int],
                         chapter_text: str, point_text: str) -> None:
-        dimension_map = {
-            "themes": ("themes", self._points_themes),
-            "characters": ("characters", self._points_characters),
-            "world": ("world", self._points_world),
-            "style": ("style", self._points_style),
-            "methods": ("methods", self._points_methods),
-            "events": ("events", chapter_text),
-        }
         start = int(group[0]["chapter"])
         end = int(group[-1]["chapter"])
-        for dimension, (_, builder) in dimension_map.items():
+        builders = {
+            "themes": lambda: self._points_themes(run_id, start, end, chapter_text),
+            "characters": lambda: self._points_characters(run_id, start, end, chapter_text),
+            "world": lambda: self._points_world(run_id, start, end, chapter_text),
+            "style": lambda: self._points_style(run_id, start, end, chapter_text),
+            "methods": lambda: self._points_methods(run_id, start, end, chapter_text),
+            "events": lambda: chapter_text,
+        }
+        for dimension in DIMENSION_ORDER:
             if self._wait_if_paused(run_id) != "running":
                 return
-            body = builder(point_text, chapter_text, start, end)[: int(budget.get("body_budget") or 2500) * 3]
+            body = builders[dimension]()[: int(budget.get("body_budget") or 2500) * 3]
             template = prompts.L2_TEMPLATES.get(dimension)
             if not template:
                 continue
@@ -569,23 +565,23 @@ class LongformPipeline:
             self.repo.mark_summary(summary_id, "completed", result=result)
 
     # 维度材料选取：点 vs 事件
-    def _points_themes(self, point: str, chapters: str, start: int, end: int) -> str:
-        return self._point_blocks(start, end, keys=("narrativeThemes",)) if point else chapters
+    def _points_themes(self, run_id: int, start: int, end: int, chapters: str) -> str:
+        return self._point_blocks(run_id, start, end, keys=("narrativeThemes",)) or chapters
 
-    def _points_characters(self, point: str, chapters: str, start: int, end: int) -> str:
-        return self._point_blocks(start, end, keys=("characterFunctions",)) if point else chapters
+    def _points_characters(self, run_id: int, start: int, end: int, chapters: str) -> str:
+        return self._point_blocks(run_id, start, end, keys=("characterFunctions",)) or chapters
 
-    def _points_world(self, point: str, chapters: str, start: int, end: int) -> str:
-        return self._point_blocks(start, end, keys=("worldRules",)) if point else chapters
+    def _points_world(self, run_id: int, start: int, end: int, chapters: str) -> str:
+        return self._point_blocks(run_id, start, end, keys=("worldRules",)) or chapters
 
-    def _points_style(self, point: str, chapters: str, start: int, end: int) -> str:
-        return self._point_blocks(start, end, keys=("styleFindings",)) if point else chapters
+    def _points_style(self, run_id: int, start: int, end: int, chapters: str) -> str:
+        return self._point_blocks(run_id, start, end, keys=("styleFindings",)) or chapters
 
-    def _points_methods(self, point: str, chapters: str, start: int, end: int) -> str:
-        return self._point_blocks(start, end, keys=("methodFindings",)) if point else chapters
+    def _points_methods(self, run_id: int, start: int, end: int, chapters: str) -> str:
+        return self._point_blocks(run_id, start, end, keys=("methodFindings",)) or chapters
 
-    def _point_blocks(self, start: int, end: int, *, keys: tuple[str, ...]) -> str:
-        batches = [b for b in self._completed_batches(int(self._current_run)) if b.get("result")]
+    def _point_blocks(self, run_id: int, start: int, end: int, *, keys: tuple[str, ...]) -> str:
+        batches = [b for b in self._completed_batches(run_id) if b.get("result")]
         out = []
         for batch in batches:
             if int(batch["chapter_end"]) < start or int(batch["chapter_start"]) > end:
@@ -598,7 +594,6 @@ class LongformPipeline:
 
     # ---------------------------------------------------------------- L3
     def _l3_stage(self, run_id: int) -> None:
-        self._current_run = run_id
         run = self.repo.get_run(run_id) or {}
         budget = self._budget(run)
         stages = [s for s in self.repo.list_summaries(run_id, 2) if s["status"] == "completed"]

@@ -18,8 +18,8 @@ from typing import Any
 import httpx
 
 # 实测：Qwen3.6 RP 的 BPE 在中文正文上约 0.58 token/汉字、ASCII 约 0.28 token/字符。
-_CJK_PER_TOKEN = 0.58
-_ASCII_PER_TOKEN = 0.28
+_CJK_PER_TOKEN = 0.63
+_ASCII_PER_TOKEN = 0.30
 
 
 def llama_root(base_url: str) -> str:
@@ -65,6 +65,8 @@ class TokenCounter:
         self.remote_ok = False
         self.remote_error = ""
         self.calls = 0
+        self._dead = False
+        self._dead_at = 0.0
 
     # ------------------------------------------------------------------
     def count(self, text: str) -> int:
@@ -75,7 +77,7 @@ class TokenCounter:
             cached = self._cache.get(key)
         if cached is not None:
             return cached
-        if self.prefer_remote and self.root:
+        if self.prefer_remote and self.root and not self._dead:
             try:
                 value = self._remote(text)
                 with self._lock:
@@ -87,6 +89,8 @@ class TokenCounter:
                 with self._lock:
                     self.remote_ok = False
                     self.remote_error = str(exc)[:200]
+                    self._dead = True
+                    self._dead_at = time.time()
         value = estimate_tokens(text)
         with self._lock:
             self._cache[key] = value

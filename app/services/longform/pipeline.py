@@ -255,7 +255,7 @@ class LongformPipeline:
             budget["assumed_ctx"] = ctx
         return budget
 
-    def _max_out_for(self, budget: dict[str, int], prompt_tokens: int, cap: int = 3200) -> int:
+    def _max_out_for(self, budget: dict[str, int], prompt_tokens: int, cap: int = 4096) -> int:
         safe = int(budget.get("safe_total") or 0)
         reserve = int(budget.get("output_reserve") or 2000)
         if safe:

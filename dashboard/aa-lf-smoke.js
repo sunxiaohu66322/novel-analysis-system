@@ -116,7 +116,7 @@ const sleep = (ms) => new Promise((r) => rt(r, ms));
 
 (async () => {
   try { vm.runInContext(js, sandbox, { filename: 'longform.html' }); } catch (e) {}
-  catch (err) { errors.push('boot: ' + err.message); }
+  catch (err) { errors.push('boot: ' + err.message); console.log('BOOTERR', err.stack.split('\n').slice(0,3).join(' | ')); }
 
   sandbox.loadModel(); sandbox.loadBooks(); await sleep(400); if (0) console.log("APPENDLOG", JSON.stringify(appendLog.slice(0,5)));console.log("SYSBAR", document.getElementById("sysbar").textContent, "BOOKHTML", document.getElementById("book").innerHTML.length);console.log("TRACE", JSON.stringify(log.slice(0,6)), JSON.stringify(document.getElementById("book").value), JSON.stringify(sandbox.runId));
   const node = (n) => document.getElementById(n);

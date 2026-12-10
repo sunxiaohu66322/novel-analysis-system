@@ -511,7 +511,7 @@ class LongformPipeline:
 
     def _run_dimensions(self, run_id: int, run: dict[str, Any], budget: dict[str, int],
                         group: list[dict[str, Any]], *, batch_range: tuple[int, int],
-                        chapter_text: str, point_text: str) -> None:
+                        chapter_text: str) -> None:
         start = int(group[0]["chapter"])
         end = int(group[-1]["chapter"])
         builders = {

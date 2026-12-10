@@ -821,11 +821,6 @@ class LongformPipeline:
 
     def _render_report_md(self, run: dict[str, Any], report: dict[str, Any],
                           stages: list[dict[str, Any]]) -> str:
-        if lf_contract is not None and hasattr(lf_contract, "render_report_md"):
-            try:
-                return lf_contract.render_report_md(run=run, report=report, stages=stages)
-            except Exception:  # noqa: BLE001
-                pass
         lines = [f"# 长篇文学分析报告 · run #{run.get('id')}",
                  f"> 覆盖率 {report.get('coveragePercent')}%（{report.get('coveredChapters')}/"
                  f"{report.get('totalChapters')} 章）· 批次 {report.get('batchCount')} · "

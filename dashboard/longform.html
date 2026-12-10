@@ -81,6 +81,35 @@
   <div class="panel"><h2>批次</h2><div style="overflow:auto;max-height:420px"><table id="batches"><thead><tr><th>#</th><th>章节</th><th>行号</th><th>Token</th><th>状态</th><th>尝试</th><th>提示 Tok</th><th>输出 Tok</th><th>t/s</th><th>切分原因</th><th>错误</th></tr></thead><tbody></tbody></table></div></div>
   <div class="panel"><h2>阶段汇总</h2><table id="summaries"><thead><tr><th>层</th><th>组</th><th>章节</th><th>状态</th></tr></thead><tbody></tbody></table></div>
   <div class="panel hidden" id="report-panel"><h2>全书报告</h2><div id="report-body" class="report"></div></div>
+  <div class="panel" id="structure-panel">
+    <h2>大纲 · 细纲 · 复写包</h2>
+    <div class="hint" id="structure-status">选一本书后读取。</div>
+    <div class="row" style="margin-top:10px">
+      <button id="btn-outline" class="plain" type="button">生成全书大纲</button>
+      <a id="outline-md" class="plain hidden" href="#" style="text-decoration:none;color:inherit">看大纲（MD）</a>
+      <a id="outline-json" class="plain hidden" href="#" style="text-decoration:none;color:inherit">大纲 JSON</a>
+    </div>
+    <div class="row">
+      <button id="btn-beats" class="plain" type="button">生成逐章细纲</button>
+      <input id="beats-filter" placeholder="可选：只生成这些章，如 1,2,5-8" style="min-width:220px">
+      <a id="beats-json" class="plain hidden" href="#" style="text-decoration:none;color:inherit">细纲合集 JSON</a>
+    </div>
+    <div class="row">
+      <button id="btn-pack" class="plain" type="button">生成复写包（给外部生成 API）</button>
+      <a id="pack-md" class="plain hidden" href="#" style="text-decoration:none;color:inherit">复写包（MD）</a>
+      <a id="pack-json" class="plain hidden" href="#" style="text-decoration:none;color:inherit">复写包 JSON</a>
+      <button id="pack-copy" class="plain" type="button">复制全局指令</button>
+    </div>
+    <div id="outline-body" class="report hidden" style="max-height:520px;overflow:auto"></div>
+    <div class="row" style="margin-top:10px">
+      <label class="field" style="min-width:180px">看细纲
+        <select id="beats-chapter"><option value="">（先选书）</option></select>
+      </label>
+      <span class="hint" id="beats-hint"></span>
+    </div>
+    <div id="beats-body" class="report hidden" style="max-height:520px;overflow:auto"></div>
+  </div>
+
 </main>
 <script>
 const api = '/api/v1';
@@ -348,7 +377,188 @@ $('export').onclick = async () => {
     startPolling();
   } catch (err) { setStatus(err.message, true); }
 };
-$('book').onchange = (event) => selectBook(event.target.value);
+$('book').onchange = (event) => selectBookWithStructure(event.target.value);
+
+
+// ---------------------------------------------------------------- 大纲 / 细纲 / 复写包
+let structureTimer = null;
+
+function show(id, visible) {
+  const node = $(id);
+  if (!node) return;
+  node.classList.toggle('hidden', !visible);
+}
+
+function parseChapters(spec) {
+  const out = new Set();
+  for (const part of String(spec || '').split(',')) {
+    const item = part.trim();
+    if (!item) continue;
+    const range = item.split('-').map((x) => Number(x.trim()));
+    if (range.length === 2 && range[0] > 0 && range[1] >= range[0]) {
+      for (let c = range[0]; c <= range[1]; c += 1) out.add(c);
+    } else if (Number(item) > 0) {
+      out.add(Number(item));
+    }
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
+async function loadStructure() {
+  if (!runId) {
+    $('structure-status').textContent = '还没有 run：先在上面开始分析。';
+    return;
+  }
+  try {
+    const s = await getJson(`/longform/runs/${runId}/outline`);
+    const outline = s.outline || {};
+    const beats = s.beats || {};
+    const pack = s.rewritePack || {};
+    const running = s.running || {};
+    const bits = [
+      `逐章档案 ${s.chaptersWithProfile || 0} 章`,
+      outline.exists
+        ? `大纲 ${outline.parts} 幕${outline.degraded ? '（兜底）' : ''}`
+        : '暂无大纲',
+      beats.exists ? `细纲 ${beats.files || beats.chapters} 章` : '暂无细纲',
+      pack.exists ? `复写包 ${pack.chapters} 章` : '暂无复写包',
+    ];
+    if (running.outline || running.beats) bits.push('正在生成…');
+    if ((s.missingChapters || []).length) bits.push(`缺章 ${s.missingChapters.length}`);
+    $('structure-status').textContent = bits.join(' · ');
+
+    show('outline-md', outline.exists);
+    show('outline-json', outline.exists);
+    show('beats-json', beats.exists);
+    show('pack-md', pack.exists);
+    show('pack-json', pack.exists);
+    if (outline.exists) {
+      $('outline-md').href = `${api}/longform/runs/${runId}/outline.md`;
+      $('outline-json').href = `${api}/longform/runs/${runId}/outline.json`;
+    }
+    if (beats.exists) $('beats-json').href = `${api}/longform/runs/${runId}/beats.json`;
+    if (pack.exists) {
+      $('pack-md').href = `${api}/longform/runs/${runId}/rewrite-pack.md`;
+      $('pack-json').href = `${api}/longform/runs/${runId}/rewrite-pack.json`;
+    }
+
+    const select = $('beats-chapter');
+    if (select.options.length < 2 && (beats.files || beats.chapters)) {
+      let data = null;
+      try { data = await getJson(`/longform/runs/${runId}/beats.json`); } catch (e) {}
+      select.innerHTML = '<option value="">（选择章）</option>';
+      const chapters = (data && data.chapters) || [];
+      for (const item of chapters) {
+        const option = document.createElement('option');
+        option.value = item.chapter;
+        option.textContent = `第${item.chapter}章 ${item.title || ''}`;
+        select.append(option);
+      }
+    }
+    if (!outline.exists && !beats.exists && $('outline-body').classList.contains('hidden')) {
+      $('outline-body').textContent = s.missingChapters && s.missingChapters.length && !(s.chaptersWithProfile)
+        ? '这本书的批次结果里没有逐章档案（旧提示词跑出的 run）。用当前版本重跑分析后会补上。'
+        : '点上面的按钮生成；大纲与细纲都需要先把分析跑到完成。';
+      $('outline-body').classList.remove('hidden');
+    }
+  } catch (err) {
+    $('structure-status').textContent = '读取失败：' + err.message;
+  }
+}
+
+async function waitJob(kind, doneCheck, onTick) {
+  const started = Date.now();
+  while (Date.now() - started < 4 * 60 * 60 * 1000) {
+    await new Promise((r) => setTimeout(r, 4000));
+    const s = await getJson(`/longform/runs/${runId}/outline`);
+    if (onTick) onTick(s);
+    const running = s.running || {};
+    if (!running[kind]) {
+      return s;
+    }
+  }
+  throw new Error('等待超时');
+}
+
+$('btn-outline').onclick = async () => {
+  if (!runId) return;
+  $('btn-outline').disabled = true;
+  try {
+    await getJson(`/longform/runs/${runId}/outline`, { method: 'POST' });
+    $('structure-status').textContent = '大纲生成中…';
+    await waitJob('outline', null, null);
+    await loadStructure();
+    const text = await (await fetch(`${api}/longform/runs/${runId}/outline.md`)).text();
+    $('outline-body').textContent = text;
+    $('outline-body').classList.remove('hidden');
+  } catch (err) {
+    setStatus('大纲生成失败：' + err.message, true);
+  } finally {
+    $('btn-outline').disabled = false;
+  }
+};
+
+$('btn-beats').onclick = async () => {
+  if (!runId) return;
+  const wanted = parseChapters($('beats-filter').value);
+  $('btn-beats').disabled = true;
+  try {
+    const query = wanted.length ? `?chapters=${wanted.join(',')}` : '';
+    await getJson(`/longform/runs/${runId}/beats${query}`, { method: 'POST' });
+    $('structure-status').textContent = `细纲生成中…（${wanted.length ? wanted.length + ' 章' : '全部章节'}，每章一次模型调用）`;
+    await waitJob('beats', null, (s) => {
+      $('structure-status').textContent = `细纲生成中… 已完成 ${s.beats && s.beats.files ? s.beats.files : 0} 章`;
+    });
+    await loadStructure();
+  } catch (err) {
+    setStatus('细纲生成失败：' + err.message, true);
+  } finally {
+    $('btn-beats').disabled = false;
+  }
+};
+
+$('btn-pack').onclick = async () => {
+  if (!runId) return;
+  $('btn-pack').disabled = true;
+  try {
+    const pack = await getJson(`/longform/runs/${runId}/rewrite-pack`, { method: 'POST' });
+    $('structure-status').textContent = `复写包已生成：${pack.chapters} 章`;
+    await loadStructure();
+  } catch (err) {
+    setStatus('复写包生成失败：' + err.message, true);
+  } finally {
+    $('btn-pack').disabled = false;
+  }
+};
+
+$('pack-copy').onclick = async () => {
+  if (!runId) return;
+  try {
+    const pack = await getJson(`/longform/runs/${runId}/rewrite-pack.json`);
+    await navigator.clipboard.writeText(pack.globalPrompt || '');
+    setStatus('全局指令已复制，可粘到任意生成 API 的 system。');
+  } catch (err) {
+    setStatus('复制失败：' + err.message, true);
+  }
+};
+
+$('beats-chapter').onchange = async (event) => {
+  if (!runId || !event.target.value) return;
+  try {
+    const text = await (await fetch(`${api}/longform/runs/${runId}/beats/${event.target.value}.md`)).text();
+    $('beats-body').textContent = text;
+    $('beats-body').classList.remove('hidden');
+  } catch (err) {
+    setStatus('读取细纲失败：' + err.message, true);
+  }
+};
+
+// 选书 / 切 run 后刷新结构区
+async function selectBookWithStructure(bookId) {
+  await selectBook(bookId);
+  await loadStructure();
+}
+setInterval(() => { if (runId) loadStructure(); }, 20000);
 
 loadModel();
 loadBooks();

@@ -145,6 +145,8 @@ class Settings(BaseSettings):
     longan_safety_margin: float = Field(default=0.15, ge=0.0, le=0.4)
     longan_temperature: float = Field(default=0.2, ge=0.0, le=1.5)
     longan_max_attempts: int = Field(default=2, ge=1, le=5)
+    # 分析完成后自动出大纲；细纲自动出前 N 章（0 = 不自动）
+    longan_auto_beats_chapters: int = Field(default=3, ge=0, le=50)
     longan_llm_base_url: str = ""
     longan_llm_model: str = ""
     longan_llm_api_key: SecretStr = SecretStr("")

@@ -436,6 +436,13 @@ class LongformPipeline:
                 return
             self.repo.set_status(run_id, "running", stage="l3")
             self._l3_stage(run_id)
+            # 大纲与长篇分析一体输出：分析完了，大纲自动落地，不需要再点一次
+            if self._wait_if_paused(run_id) == "running":
+                self.repo.set_status(run_id, "running", stage="outline")
+                self._outline_stage(run_id)
+            if self._wait_if_paused(run_id) == "running":
+                self.repo.set_status(run_id, "running", stage="beats")
+                self._auto_beats_stage(run_id)
             self.repo.refresh_counters(run_id)
             self.repo.set_status(run_id, "completed", stage="done", finished=True)
             run_log.log_event("info", "长篇分析完成", run_id=run_id, book_id=run["book_id"])
@@ -713,6 +720,40 @@ class LongformPipeline:
                 for item in (result.get(key) or [])[:6]:
                     out.append("｜".join(str(v) for v in item.values() if v))
         return "\n".join(out)[:3000]
+
+    # ------------------------------------------------------- 大纲 / 细纲自动产出
+    def _outline_stage(self, run_id: int) -> None:
+        """用已完成的批次 + L3 直接出全书大纲；失败走兜底，绝不空转。"""
+
+        try:
+            from app.services.longform.outline_service import OutlineService
+
+            service = OutlineService(repo=self.repo, pipeline=self)
+            service.build_outline(run_id)
+            run_log.log_event("info", "大纲已自动生成", run_id=run_id)
+        except Exception as exc:  # noqa: BLE001 - 大纲失败不能拖垮整本书的完成状态
+            logger.warning("longform_outline_auto_failed", extra={"run_id": run_id, "error": str(exc)[:200]})
+            run_log.log_event("warn", f"大纲自动生成失败：{str(exc)[:200]}", run_id=run_id)
+
+    def _auto_beats_stage(self, run_id: int) -> None:
+        """先出前 N 章细纲（默认 3 章），其余可在页面按章补；N=0 表示不自动出。"""
+
+        limit = int(getattr(self.settings, "longan_auto_beats_chapters", 3) or 3)
+        if limit <= 0:
+            return
+        try:
+            from app.services.longform.outline_service import OutlineService
+
+            service = OutlineService(repo=self.repo, pipeline=self)
+            chapters, _ = service.chapters(run_id)
+            wanted = [int(c.get("chapter") or 0) for c in chapters[:limit]]
+            if not wanted:
+                return
+            service.build_beats(run_id, chapters_filter=wanted)
+            run_log.log_event("info", f"细纲已自动生成前 {len(wanted)} 章", run_id=run_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("longform_beats_auto_failed", extra={"run_id": run_id, "error": str(exc)[:200]})
+            run_log.log_event("warn", f"细纲自动生成失败：{str(exc)[:200]}", run_id=run_id)
 
     # ---------------------------------------------------------------- L3
     def _l3_stage(self, run_id: int) -> None:

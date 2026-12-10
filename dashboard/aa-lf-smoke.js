@@ -127,8 +127,12 @@ const sleep = (ms) => new Promise((r) => rt(r, ms));
 (async () => {
   try { vm.runInContext(js, sandbox, { filename: 'longform.html' }); } catch (err) { errors.push('boot: ' + err.message); console.log('BOOTERR', err.stack.split('\n').slice(0,3).join(' | ')); }
 
+  console.log('ST before', JSON.stringify(document.getElementById('structure-status')._text));
   process.on('unhandledRejection', (e) => { console.log('UNHANDLED', e && e.message, e && e.stack && e.stack.split('\n').slice(0,3).join(' | ')); });
   sandbox.loadModel(); sandbox.loadBooks(); await sleep(400); if (0) console.log("APPENDLOG", JSON.stringify(appendLog.slice(0,5)));console.log("SYSBAR", document.getElementById("sysbar").textContent, "BOOKHTML", document.getElementById("book").innerHTML.length);console.log("TRACE", JSON.stringify(log.slice(0,6)), JSON.stringify(document.getElementById("book").value), JSON.stringify(sandbox.runId));
+  console.log('ST after', JSON.stringify(document.getElementById('structure-status')._text));
+  try { const r = await sandbox.getJson('/longform/runs/11/outline'); console.log('DIRECT STATUS OK', Object.keys(r).join(',')); } catch (e) { console.log('DIRECT ERR', e.message); }
+  try { await sandbox.loadStructure(); console.log('MANUAL loadStructure OK'); } catch (e) { console.log('MANUAL ERR', e.message, (e.stack||'').split('\n').slice(0,3).join(' | ')); }
   const node = (n) => document.getElementById(n);
   const check = [];
 

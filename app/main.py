@@ -20,6 +20,7 @@ from app.api.routes import (
     library,
     longform,
     longform_cards,
+    longform_chain,
     longform_outline,
     longform_rewrite,
     multi_search,
@@ -90,6 +91,7 @@ app.include_router(intimacy.router, prefix=settings.api_prefix)
 app.include_router(longform.router, prefix=settings.api_prefix)
 app.include_router(longform_outline.router, prefix=settings.api_prefix)
 app.include_router(longform_cards.router, prefix=settings.api_prefix)
+app.include_router(longform_chain.router, prefix=settings.api_prefix)
 app.include_router(longform_rewrite.router, prefix=settings.api_prefix)
 app.include_router(library.router, prefix=settings.api_prefix)
 app.include_router(system.router, prefix=settings.api_prefix)

@@ -8,11 +8,12 @@ from typing import Callable
 
 from pydantic import BaseModel, Field
 
-from app.clients.llm_client import JsonLLMClient
+from app.clients.llm_client import SHORT_SYSTEM, JsonLLMClient
 from app.config import Settings, get_settings
 from app.db.postgres import PostgresRepository
 from app.prompts.scene_splitting import v1 as scene_prompt
 from app.services.splitter import SceneDraft
+from app.services.splitter import _is_boundary as _rule_boundary
 from app.services.splitter import _is_boundary as _rule_boundary
 from app.utils.text import ChapterSlice, normalized_char_count, split_paragraphs
 
@@ -100,19 +101,33 @@ class LLMSceneSplitter:
         if cached is not None:
             decision = SceneBoundaryDecision.model_validate(cached["output_json"])
         else:
-            try:
-                decision = self.llm_client.request_typed(
-                    system_prompt=scene_prompt.SYSTEM_PROMPT,
-                    user_prompt=user_prompt,
-                    response_model=SceneBoundaryDecision,
-                    max_tokens=256,
-                )
-            except Exception as exc:  # noqa: BLE001 - 退化到整窗一个场景
+            decision = None
+            # 第一次：完整系统提示；第二次：极短提示（模型对短指令跟随率更高）；
+            # 两次都失败：按规则给边界（分隔线/时间地点副词），而不是"整窗一个场景"。
+            for attempt, system_prompt in enumerate((scene_prompt.SYSTEM_PROMPT, SHORT_SYSTEM), start=1):
+                try:
+                    decision = self.llm_client.request_typed(
+                        system_prompt=system_prompt,
+                        user_prompt=user_prompt,
+                        response_model=SceneBoundaryDecision,
+                        max_tokens=256,
+                    )
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "scene split LLM attempt failed",
+                        extra={"attempt": attempt, "error": str(exc)[:200], "paragraphs": len(window)},
+                    )
+            if decision is None:
+                rule_boundaries = [
+                    index + 1 for index, paragraph in enumerate(window[1:], start=1)
+                    if _rule_boundary(paragraph)
+                ]
                 logger.warning(
-                    "scene split LLM failed, fallback to one scene per window",
-                    extra={"error": str(exc)[:200], "paragraphs": len(window)},
+                    "scene split LLM failed twice, using rule boundaries",
+                    extra={"paragraphs": len(window), "rule_boundaries": len(rule_boundaries)},
                 )
-                decision = SceneBoundaryDecision(boundaries=[])
+                decision = SceneBoundaryDecision(boundaries=rule_boundaries)
             if self.repository is not None and input_hash is not None:
                 self.repository.put_scene_split_cache(
                     input_hash=input_hash,

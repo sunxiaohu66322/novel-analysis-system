@@ -157,6 +157,8 @@ class Settings(BaseSettings):
     auto_pipeline_enabled: bool = True
     # 索引模式：auto=切分/筛选/评估/标注都走大模型；rule=全部走规则，只用 Ollama 做向量化
     index_llm_mode: str = "auto"
+    # 模型连续失败时，索引自动退回规则切分/规则标注，不整本卡死
+    pipeline_fallback_to_rules: bool = True
     # 没有可用大模型时关掉自动蒸馏，避免每本书 ready 后反复失败
     auto_distill_enabled: bool = False
     index_worker_poll_seconds: float = Field(default=5.0, ge=0.5, le=60)

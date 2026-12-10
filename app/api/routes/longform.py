@@ -188,7 +188,7 @@ def start_longform(
         line_source="source_file",
         model=model_name,
         model_fingerprint=fingerprint,
-        prompt_version=prompts.v1.PROMPT_VERSION,
+        prompt_version=prompts.current.PROMPT_VERSION,
         ctx_size=ctx_size,
         max_input_tokens=in_tokens,
         max_output_tokens=out_tokens,

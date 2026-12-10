@@ -113,6 +113,24 @@ def stage_context(chapters: list[dict[str, Any]], chapter: int, span: int = 2) -
 
 # ------------------------------------------------------------------ Markdown
 
+def _report_brief(report: dict[str, Any] | None, *, limit: int = 1200) -> str:
+    """L3 报告压成大纲层能读的短材料。"""
+
+    report = report or {}
+    parts = []
+    for key, label in (("genre", "题材"), ("premise", "前提"), ("mainNarrative", "主要叙事"),
+                       ("forming", "复写判断"), ("structure", "结构")):
+        if report.get(key):
+            parts.append(f"{label}：{str(report[key])[:200]}")
+    roles = [f"{c.get('name')}（{c.get('role')}）" for c in (report.get("castRoles") or [])[:6]]
+    if roles:
+        parts.append("结构角色：" + "、".join(roles))
+    fixes = [str(i.get("fix") or "") for i in (report.get("commonFixes") or [])[:4] if i.get("fix")]
+    if fixes:
+        parts.append("通用修法：" + "；".join(fixes)[:300])
+    return "\n".join(parts)[:limit] or "（材料不足）"
+
+
 def render_outline_md(outline: dict[str, Any], *, book_title: str, run: dict[str, Any]) -> str:
     lines = [f"# 《{book_title}》全书大纲\n"]
     lines.append(f"> run #{run.get('id')} · 覆盖率 {run.get('coverage')} · 模型 {run.get('model')} · "
@@ -388,14 +406,23 @@ class OutlineService:
         outline: dict[str, Any] | None = None
         error = ""
         try:
+            # 模板占位符：{total_chapters} {covered_chapters} {report_brief} {events}
+            # （曾因只传了 body，缺 report_brief 直接 KeyError，大纲必然兜底）
+            events = "\n".join(
+                f"第{item.get('chapter')}章《{item.get('title') or ''}》[{item.get('function') or ''}]"
+                f"｜人:{'、'.join((item.get('persons') or [])[:5])}"
+                f"｜事:{'；'.join((item.get('events') or [])[:4])}"
+                for item in chapters
+            )
             raw = self._call(
                 run,
                 system=self.prompts.OUTLINE_SYSTEM,
                 user=self.prompts.OUTLINE_USER_TEMPLATE.format(
                     total_chapters=total, covered_chapters=len(chapters),
-                    body=chapter_digest(chapters),
+                    report_brief=_report_brief(report),
+                    events=events[: int(self.pipeline._budget(run).get("max_prompt") or 6000) * 3],
                 ),
-                cap=3200,
+                cap=5000,
             )
             candidate = lf_schema.normalize_outline(raw, total_chapters=total)
             outline = candidate if candidate.get("parts") else None

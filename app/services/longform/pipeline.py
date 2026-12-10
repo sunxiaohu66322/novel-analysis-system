@@ -23,7 +23,7 @@ from typing import Any
 
 import httpx
 
-from app.clients.llm_client import JsonLLMClient, LLMRequestOptions
+from app.clients.llm_client import JsonLLMClient, LLMRequestOptions, TruncatedOutputError
 from app.config import Settings
 from app.db.longform_repo import LongformRepo, cache_key
 from app.prompts.longform import current as prompts
@@ -90,8 +90,13 @@ def looks_like_endpoint_error(message: str) -> bool:
     return bool(_ENDPOINT_ERRORS.search(message or ""))
 
 
-def looks_like_truncation(message: str) -> bool:
-    return bool(_TRUNCATION_ERRORS.search(message or "")) and not looks_like_endpoint_error(message)
+def looks_like_truncation(message: str | BaseException) -> bool:
+    if isinstance(message, TruncatedOutputError):
+        return True
+    text = message if isinstance(message, str) else str(message)
+    if "finish_reason=length" in text or "truncated at max_tokens" in text:
+        return True
+    return bool(_TRUNCATION_ERRORS.search(text)) and not looks_like_endpoint_error(text)
 
 
 # ------------------------------------------------------------------ 端点发现
@@ -576,12 +581,13 @@ class LongformPipeline:
             )
         except Exception as exc:  # noqa: BLE001
             message = str(exc)
+            truncated_exc = isinstance(exc, TruncatedOutputError)
             if looks_like_endpoint_error(message):
                 self._refresh_endpoint()
                 self.repo.mark_batch(int(batch["id"]), "pending", error=f"endpoint: {message[:200]}")
                 time.sleep(min(30, 5 * (attempts + 1)))
                 return
-            if looks_like_truncation(message):
+            if truncated_exc or looks_like_truncation(message):
                 # 截断优先"放大输出"再试，不要一上来就拆小；第二次仍截断才拆。
                 if attempts + 1 < max_attempts:
                     try:

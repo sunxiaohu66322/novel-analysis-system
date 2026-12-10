@@ -20,7 +20,20 @@ from typing import Any
 from app.clients.llm_client import JsonLLMClient, LLMRequestOptions
 from app.config import Settings
 from app.db.longform_repo import LongformRepo, cache_key
-from app.prompts import longform as prompts
+from app.prompts import longform as _prompts_pkg
+
+# 提示词代理：`from app.prompts import longform as prompts` 在函数里执行时
+# 拿到的是包对象，直接写 prompts.v1.X 会用旧模板。这里转发到当前版本。
+class _PromptProxy:
+    def __getattr__(self, item):
+        return getattr(_prompts_pkg.current, item)
+
+    @property
+    def v1(self):
+        return _prompts_pkg.current
+
+
+prompts = _PromptProxy()
 from app.services import run_log
 from app.services.longform import schema as lf_schema
 from app.services.longform.splitter import BatchDraft, ChapterSpan, build_batches

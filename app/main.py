@@ -19,6 +19,7 @@ from app.api.routes import (
     intimacy,
     library,
     longform,
+    longform_outline,
     multi_search,
     observe,
     prompts,
@@ -85,6 +86,7 @@ app.include_router(distillation.router, prefix=settings.api_prefix)
 app.include_router(technique_cards.router, prefix=settings.api_prefix)
 app.include_router(intimacy.router, prefix=settings.api_prefix)
 app.include_router(longform.router, prefix=settings.api_prefix)
+app.include_router(longform_outline.router, prefix=settings.api_prefix)
 app.include_router(library.router, prefix=settings.api_prefix)
 app.include_router(system.router, prefix=settings.api_prefix)
 

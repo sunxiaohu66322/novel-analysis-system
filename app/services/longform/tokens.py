@@ -215,3 +215,23 @@ def usable_prompt_budget(
         "body_budget": max(256, int(max_prompt * 0.95)),
         "output_reserve": max_output_tokens,
     }
+
+
+MANIFEST_CANDIDATES = ("src/list.json", "manifest.json", "index.json", "modules.json", "files.json")
+
+
+def read_manifest(root: str, *, timeout: float = 10.0) -> dict | None:
+    """尝试读取小说的 manifest（成书装配先看有没有清单）。"""
+
+    for name in MANIFEST_CANDIDATES:
+        try:
+            with httpx.Client(timeout=timeout) as client:
+                response = client.get(f"{root}/{name}")
+            if response.status_code == 200:
+                data = response.json()
+                if isinstance(data, dict):
+                    data.setdefault("_source", f"/{name}")
+                    return data
+        except Exception:  # noqa: BLE001 - 清单只是锦上添花
+            continue
+    return None

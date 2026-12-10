@@ -70,7 +70,7 @@ class Settings(BaseSettings):
     llm_base_url: str = ""
     llm_api_key: SecretStr = SecretStr("")
     llm_model: str = ""
-    llm_timeout_seconds: float = 180.0
+    llm_timeout_seconds: float = 1800.0
     llm_max_retries: int = 2
     llm_retry_backoff_seconds: float = 1.0
     # Local llama.cpp: thinking burns the whole max_tokens budget and returns
@@ -143,7 +143,7 @@ class Settings(BaseSettings):
     longan_max_input_tokens: int = Field(default=8000, ge=512, le=200000)
     longan_max_output_tokens: int = Field(default=2000, ge=256, le=32000)
     longan_safety_margin: float = Field(default=0.15, ge=0.0, le=0.4)
-    longan_temperature: float = Field(default=0.25, ge=0.0, le=1.5)
+    longan_temperature: float = Field(default=0.2, ge=0.0, le=1.5)
     longan_max_attempts: int = Field(default=2, ge=1, le=5)
     longan_llm_base_url: str = ""
     longan_llm_model: str = ""

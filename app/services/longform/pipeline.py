@@ -297,6 +297,62 @@ class LongformPipeline:
         })
         return result, prompt_tokens, completion_tokens, tps, elapsed
 
+    def render_text(self, *, system: str, user: str, max_tokens: int,
+                    temperature: float, kind: str = "text") -> str:
+        """要正文（Markdown / 散文）时用它：不要求 JSON，也不做 JSON 解析。
+
+        `_call` 走的是 request_json_with_options，模型一旦写出带引号/换行的长文本，
+        JSON 就解析失败——人物卡、复写正文都属于这类。这里直接读 content。
+        """
+
+        client = getattr(self.llm, "primary", self.llm)
+        base_url = str(getattr(client, "base_url", "") or (self.endpoint.get("root") or "") + "/v1").rstrip("/")
+        endpoint = base_url + "/chat/completions" if base_url.endswith("/v1") else base_url + "/v1/chat/completions"
+        model = getattr(client, "model", None) or self.endpoint.get("model") or self.settings.llm_model
+        api_key = ""
+        try:
+            api_key = client.api_key or ""
+        except Exception:  # noqa: BLE001
+            api_key = ""
+        payload = {
+            "model": model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "temperature": temperature, "max_tokens": max_tokens,
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        event = {"phase": "start", "kind": kind, "endpoint": self.endpoint.get("root"),
+                 "model": model, "max_tokens": max_tokens}
+        model_log.record(self._converted_dir(), event)
+        started = time.monotonic()
+        try:
+            with httpx.Client(timeout=float(self.settings.llm_timeout_seconds)) as http:
+                response = http.post(endpoint, json=payload, headers=headers)
+                response.raise_for_status()
+                body = response.json()
+            message = (body.get("choices") or [{}])[0].get("message") or {}
+            content = message.get("content") or ""
+            if not str(content).strip():
+                content = message.get("reasoning_content") or ""
+        except Exception as exc:  # noqa: BLE001
+            model_log.record(self._converted_dir(), {
+                **event, "phase": "error", "elapsed_ms": int((time.monotonic() - started) * 1000),
+                "error": str(exc)[:600], "error_type": type(exc).__name__,
+            })
+            raise StorageError(f"LLM text request failed: {exc}") from exc
+        elapsed = int((time.monotonic() - started) * 1000)
+        text_value = str(content).strip()
+        if not text_value:
+            raise StorageError("LLM returned empty text")
+        model_log.record(self._converted_dir(), {
+            **event, "phase": "done", "ok": True, "elapsed_ms": elapsed,
+            "completion_tokens": self.counter.count(text_value),
+            "tps": round(self.counter.count(text_value) / max(0.001, elapsed / 1000), 2),
+        })
+        return text_value
+
     def _control(self, run_id: int) -> str:
         current = self.repo.get_run(run_id) or {}
         return str(current.get("status") or "running")

@@ -201,13 +201,12 @@ def generate_cards(
                 quotes="\n".join(f"- {q}" for q in item["quotes"]) or "（无）",
             )
             try:
-                raw, *_ = pipeline._call(
+                text_value = pipeline.render_text(
                     system=prompts_card_system(), user=prompt,
                     max_tokens=pipeline._max_out_for(pipeline._budget(run), 3000, cap=6000),
                     temperature=0.3, kind="card",
                 )
-                text_value = raw.get("card") if isinstance(raw, dict) else None
-                card = lf_schema.normalize_card(text_value or json.dumps(raw, ensure_ascii=False),
+                card = lf_schema.normalize_card(text_value,
                                                 name=item["name"], role=item["role"] or "",
                                                 identity=item["identity"] or "")
             except Exception as exc:  # noqa: BLE001

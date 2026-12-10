@@ -65,7 +65,7 @@ const makeNode = (id) => {
     get innerHTML() { return this._html; },
     set innerHTML(v) { this._html = String(v); this._text = ''; },
     querySelector(sel) { return makeNode('q:' + sel); },
-    querySelectorAll() { return []; },
+    qsa2() { return []; },
     appendChild() {}, onchange: null, onclick: null, disabled: false, value: '', href: '', title: '',
   };
   return node;
@@ -79,7 +79,7 @@ const document = {
     const m = /data-tab="([^"]+)"/.exec(sel);
     return m ? document.getElementById('tabbtn-' + m[1]) : makeNode('sel:' + sel);
   },
-  querySelectorAll(sel) {
+  qsa(sel) {
     if (sel === '.lf-tab') return ['outline', 'beats', 'pack', 'cards'].map((t) => document.getElementById('tabbtn-' + t));
     return [];
   },
@@ -111,7 +111,8 @@ const sandbox = {
 sandbox.window = sandbox;
 vm.createContext(sandbox);
 
-const sleep = (ms) => new Promise((r) => global.setTimeout(r, ms));
+const rt = global.setTimeout;
+const sleep = (ms) => new Promise((r) => rt(r, ms));
 
 (async () => {
   try { vm.runInContext(js, sandbox, { filename: 'longform.html' }); }

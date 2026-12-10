@@ -222,14 +222,20 @@ REWRITE_SYSTEM_TEMPLATE = """你是 WriterX 复写引擎。你的任务：按下
 def build_rewrite_pack(*, book: dict[str, Any], run: dict[str, Any],
                        outline: dict[str, Any], beats_list: list[dict[str, Any]],
                        style: dict[str, Any]) -> dict[str, Any]:
+    """按 prompts.current 的复写模板拼每章 system/prompt。
+
+    模板占位符（v3）：{chapter} {pov} {style_hint} {word_budget} {word_floor} {forbidden} {hook}
+    节拍里带 writeHere 的段落在 prompt 里标【展开】，并给出该段字数。
+    """
+
+    from app.prompts.longform import current as prompts
+
+    template = getattr(prompts, "REWRITE_SYSTEM_TEMPLATE", "")
     features = (style or {}).get("features") or {}
     style_summary = "；".join(
         part for part in (
-            features.get("overall"),
-            features.get("sentence"),
-            features.get("dialogue"),
-            features.get("psychology"),
-            features.get("rhythm"),
+            features.get("overall"), features.get("sentence"), features.get("dialogue"),
+            features.get("psychology"), features.get("rhythm"),
         ) if part
     ) or "（文风结论缺失，请先导出文风资产）"
     global_prompt = (
@@ -238,21 +244,30 @@ def build_rewrite_pack(*, book: dict[str, Any], run: dict[str, Any],
         f"核心冲突：{outline.get('centralConflict') or ''}\n"
         f"主角目标：{outline.get('protagonistGoal') or ''}\n"
         f"文风要求：{style_summary}\n"
-        "规则：按章写，每章按细纲节拍推进；不得照抄原文长句；人物与规则不得改动；"
-        "每章结尾必须落到该章指定的钩子。"
+        "规则：按章写，每章按细纲节拍推进；不得照抄原文长句；人物、关系、规则不得改动；"
+        "每章结尾必须落到该章指定的钩子；标了【展开】的段落按细纲给的字数写足。"
     )
     blocks: list[dict[str, Any]] = []
     for beats in beats_list:
         chapter = int(beats.get("chapter") or 0)
         beat_lines = []
         for beat in beats.get("beats") or []:
-            beat_lines.append(
-                f"{beat.get('seq')}. 【目标】{beat.get('goal') or '—'}｜【人物】{'、'.join(beat.get('who') or []) or '—'}"
-                f"｜【地点】{beat.get('where') or '—'}｜【动作】{beat.get('action') or '—'}"
-                f"｜【阻碍】{beat.get('obstacle') or '无'}｜【转折】{beat.get('turn') or '无'}"
-                f"｜【情绪】{beat.get('emotion') or '—'}｜约 {beat.get('lineBudget') or '?'} 字"
+            line = (
+                f"{beat.get('seq')}. 【目标】{beat.get('goal') or '—'}"
+                f"｜【人物】{'、'.join(beat.get('who') or []) or '—'}"
+                f"｜【地点】{beat.get('where') or '—'}"
+                f"｜【动作】{beat.get('action') or '—'}"
+                f"｜【阻碍】{beat.get('obstacle') or '无'}"
+                f"｜【转折】{beat.get('turn') or '无'}"
+                f"｜【情绪】{beat.get('emotion') or '—'}"
+                f"｜约 {beat.get('lineBudget') or '?'} 字"
                 f"｜语气锚点：{beat.get('quoteAnchor') or '无'}"
             )
+            if beat.get("writeHere"):
+                line += f"\n   【展开】{beat.get('writeHere')}（本段务必写足 {beat.get('lineBudget') or 300} 字）"
+            beat_lines.append(line)
+        word_budget = int(beats.get("wordBudget") or 0) or 1600
+        word_floor = max(800, int(word_budget * 0.85))
         prompt = (
             f"第{chapter}章《{beats.get('title') or ''}》\n"
             f"本章目标：{beats.get('chapterGoal') or ''}\n"
@@ -260,25 +275,28 @@ def build_rewrite_pack(*, book: dict[str, Any], run: dict[str, Any],
             f"时间地点：{beats.get('time') or ''} / {beats.get('place') or ''}\n"
             f"人物：{'、'.join(beats.get('persons') or [])}\n"
             f"释放的信息：{'；'.join(beats.get('infoRevealed') or []) or '无'}\n"
-            f"节拍表：\n" + "\n".join(beat_lines) + "\n"
+            "节拍表：\n" + "\n".join(beat_lines) + "\n"
             f"章末钩子：{beats.get('hook') or ''}\n"
-            f"目标字数：{beats.get('wordBudget') or ''}"
+            f"目标字数：{word_budget}（下限 {word_floor}）"
         )
-        system_prompt = REWRITE_SYSTEM_TEMPLATE.format(
+        system_prompt = template.format(
             chapter=chapter,
             pov=beats.get("pov") or "第三人称限知",
             style_hint=beats.get("styleHint") or style_summary,
-            word_budget=beats.get("wordBudget") or "",
+            word_budget=word_budget,
+            word_floor=word_floor,
             forbidden="；".join(beats.get("mustNotChange") or []) or "人名、关系、时间、规则",
             hook=beats.get("hook") or "",
-        )
+        ) if template else global_prompt
         blocks.append({
             "chapter": chapter,
             "title": beats.get("title") or "",
             "system": system_prompt,
             "prompt": prompt,
-            "wordBudget": beats.get("wordBudget") or 0,
+            "wordBudget": word_budget,
             "beats": len(beats.get("beats") or []),
+            # 标记为"散文模式"：复写器直接要正文，不套 JSON
+            "source": "beats",
         })
     return {
         "schemaVersion": 1,
@@ -292,9 +310,8 @@ def build_rewrite_pack(*, book: dict[str, Any], run: dict[str, Any],
         "styleSummary": style_summary,
         "chapters": blocks,
         "usage": (
-            "逐章调用：把 globalPrompt 作为 system（或与每章 system 二选一），"
-            "把 chapters[i].prompt 作为 user，一次生成一章；"
-            "生成后按细纲的 mustNotChange 与章末钩子自查。"
+            "逐章调用：把每章 system 作为 system、prompt 作为 user，一次生成一章正文；"
+            "生成后核对：节拍数、章末钩子、字数下限。"
         ),
     }
 

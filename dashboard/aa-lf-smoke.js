@@ -93,6 +93,7 @@ const document = {
 
 const log = [];
 const fakeFetch = async (url, options) => {
+  global.setTimeout(function () { if (fakeFetch.boom) throw fakeFetch.boom; }, 0);
   const p = String(url).replace(/^https?:\/\/[^/]+/, '').split('?')[0];
   log.push((options && options.method ? options.method + ' ' : 'GET ') + p);
   if (String(url).indexOf(':8010') !== -1) throw new Error('live down');
@@ -101,12 +102,12 @@ const fakeFetch = async (url, options) => {
     if (typeof body === 'string') return { ok: true, status: 200, text: async () => body, json: async () => JSON.parse(body) };
     return { ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body };
   }
-  return { ok: false, status: 409, text: async () => '{"detail":"还没有生成"}', json: async () => ({ detail: '还没有生成' }) };
+  return { ok: false, status: 409, text: async () => '{"detail":"no"}', json: async () => ({ detail: 'no' }) };
 };
 
 const errors = [];
 const sandbox = {
-  document, fetch: fakeFetch, console,
+  document, fetch: fakeFetch, console, process,
   setTimeout: () => 1, setInterval: () => 1, clearInterval: () => {}, clearTimeout: () => {},
   localStorage: { getItem: () => null, setItem: () => {} },
   navigator: { clipboard: { writeText: async () => {} } },
@@ -123,6 +124,7 @@ const sleep = (ms) => new Promise((r) => rt(r, ms));
 (async () => {
   try { vm.runInContext(js, sandbox, { filename: 'longform.html' }); } catch (err) { errors.push('boot: ' + err.message); console.log('BOOTERR', err.stack.split('\n').slice(0,3).join(' | ')); }
 
+  process.on('unhandledRejection', (e) => { console.log('UNHANDLED', e && e.message, e && e.stack && e.stack.split('\n').slice(0,3).join(' | ')); });
   sandbox.loadModel(); sandbox.loadBooks(); await sleep(400); if (0) console.log("APPENDLOG", JSON.stringify(appendLog.slice(0,5)));console.log("SYSBAR", document.getElementById("sysbar").textContent, "BOOKHTML", document.getElementById("book").innerHTML.length);console.log("TRACE", JSON.stringify(log.slice(0,6)), JSON.stringify(document.getElementById("book").value), JSON.stringify(sandbox.runId));
   const node = (n) => document.getElementById(n);
   const check = [];

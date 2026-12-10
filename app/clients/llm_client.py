@@ -19,6 +19,13 @@ from app.utils.errors import StorageError
 
 logger = logging.getLogger(__name__)
 
+
+class TruncatedOutputError(StorageError):
+    """模型写到 max_tokens 就停了（finish_reason=length），JSON 必然不闭合。
+
+    这是可恢复的错误：上层放大 max_tokens 或拆小输入即可，不该当成模型故障。
+    """
+
 # 单卡单实例：Magnitude 收到两个并发 chat 请求会直接把模型实例打死
 # （日志：model_instance_stopped → exit code 1）。
 # 全进程只允许一个请求在飞，后来的排队等。
@@ -308,8 +315,15 @@ class OpenAICompatibleClient(JsonLLMClient):
                         reasoning = message.get("reasoning_content") or ""
                         if isinstance(reasoning, str) and "{" in reasoning:
                             content = reasoning
+                    finish_reason = (body["choices"][0] or {}).get("finish_reason")
                     if not isinstance(content, str) or not content.strip():
                         error = StorageError("LLM returned a non-text response")
+                    elif finish_reason == "length":
+                        # 明确告诉上层：是写满了，不是模型乱答
+                        error = TruncatedOutputError(
+                            f"output truncated at max_tokens={payload.get('max_tokens')}: "
+                            f"finish_reason=length, content_chars={len(content)}"
+                        )
                     else:
                         try:
                             result = extract_json_object(content)

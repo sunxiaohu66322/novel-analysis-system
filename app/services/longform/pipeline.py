@@ -233,6 +233,7 @@ class LongformPipeline:
             "vram_peak": "unavailable (需外部 nvidia-smi)",
         }
         self.fingerprint = model_fingerprint(self.summary)
+        self._boost_output: dict[int, int] = {}
         model_log.prune(settings.data_converted_dir)
 
     # ------------------------------------------------------------ helpers
@@ -254,6 +255,16 @@ class LongformPipeline:
         if assumed:
             budget["assumed_ctx"] = ctx
         return budget
+
+    def _output_need(self, body_tokens: int) -> int:
+        """按正文长度估该批 JSON 需要多少输出 token。
+
+        实测：2923 token 正文 → 2287 token JSON（约 0.78 倍）。
+        给 2.2 倍 + 800 余量，低于 4000 时按 4000 兜底。
+        """
+
+        need = int(body_tokens * 0.8 * 2.2) + 800
+        return max(4000, min(8000, need))
 
     def _max_out_for(self, budget: dict[str, int], prompt_tokens: int, cap: int = 4096) -> int:
         safe = int(budget.get("safe_total") or 0)
@@ -542,8 +553,10 @@ class LongformPipeline:
             body=body,
         )
         prompt_tokens = self.counter.count(prompts.MAP_SYSTEM) + self.counter.count(user)
-        max_out = self._max_out_for(budget, prompt_tokens,
-                                    cap=int(budget.get("output_reserve") or 3000))
+        need = self._output_need(int(batch.get("token_count") or 0))
+        reserve = int(budget.get("output_reserve") or 0)
+        boost = int(getattr(self, "_boost_output", {}).get(batch["id"], 0) or 0)
+        max_out = self._max_out_for(budget, prompt_tokens, cap=max(need, reserve, boost, 4000))
         prompt_limit = int(budget.get("max_prompt") or 0)
         # 真实 tokenizer 可用：超了 12% 以上才拆批（模板开销与分隔符有边界误差）；
         # 估算模式：不据此拆批，让模型自己报"上下文不够"再处理——估算值不能当判据。
@@ -568,12 +581,24 @@ class LongformPipeline:
                 self.repo.mark_batch(int(batch["id"]), "pending", error=f"endpoint: {message[:200]}")
                 time.sleep(min(30, 5 * (attempts + 1)))
                 return
-            if looks_like_truncation(message) or looks_like_overflow(message):
+            if looks_like_truncation(message):
+                # 截断优先"放大输出"再试，不要一上来就拆小；第二次仍截断才拆。
                 if attempts + 1 < max_attempts:
-                    self.repo.mark_batch(int(batch["id"]), "pending", error=f"truncated: {message[:200]}")
+                    try:
+                        self._boost_output[batch["id"]] = min(
+                            8000, int(self._boost_output.get(batch["id"], 0)) + 2500 or max_out * 2)
+                    except Exception:  # noqa: BLE001
+                        self._boost_output[batch["id"]] = 8000
+                    self.repo.mark_batch(int(batch["id"]), "pending",
+                                         error=f"truncated, retry with larger output: {message[:160]}")
                     return
-                self._shrink_batch(run_id, batch, budget,
-                                   reason="json_truncated" if looks_like_truncation(message) else "overflow")
+                self._shrink_batch(run_id, batch, budget, reason="json_truncated")
+                return
+            if looks_like_overflow(message):
+                if attempts + 1 < max_attempts:
+                    self.repo.mark_batch(int(batch["id"]), "pending", error=f"overflow: {message[:200]}")
+                    return
+                self._shrink_batch(run_id, batch, budget, reason="overflow")
                 return
             if attempts + 1 >= max_attempts:
                 self.repo.mark_batch(int(batch["id"]), "failed", error=message[:800])

@@ -13,6 +13,7 @@ from app.config import Settings, get_settings
 from app.db.postgres import PostgresRepository
 from app.prompts.scene_splitting import v1 as scene_prompt
 from app.services.splitter import SceneDraft
+from app.services.splitter import _is_boundary as _rule_boundary
 from app.utils.text import ChapterSlice, normalized_char_count, split_paragraphs
 
 _SENTENCE_END_RE = re.compile(r"[。！？；.!?;]")

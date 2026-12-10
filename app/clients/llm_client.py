@@ -24,6 +24,9 @@ logger = logging.getLogger(__name__)
 # 全进程只允许一个请求在飞，后来的排队等。
 _GLOBAL_LLM_LOCK = threading.Lock()
 
+# 短请求（场景边界判断等）先试短系统提示，模型对短指令的跟随率明显更高
+SHORT_SYSTEM = "只输出一个 JSON 对象，不要解释，不要 Markdown。格式见用户消息。"
+
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
 _JSON_OBJECT_RE = re.compile(r"\{.*\}", re.DOTALL)
 

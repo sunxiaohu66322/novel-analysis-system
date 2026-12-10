@@ -31,6 +31,7 @@ const feed = {
   '/api/v1/longform/runs/11/rewrite': { status: 'running', total: 5, done: 2 },
 };
 
+const appendLog = [];
 const makeNode = (id) => {
   const node = {
     id, children: [], style: {}, attrs: {}, _html: '', _text: '',
@@ -44,7 +45,7 @@ const makeNode = (id) => {
     append(...kids) { this.children.push(...kids);
       if (this.tagName === "select" && !this.value) {
         const first = kids.find((k) => k && k.value !== undefined && k.value !== "");
-        if (first) this.value = String(first.value);
+        if (first) { this.value = String(first.value); appendLog.push(["select-default", this.id, this.value]); }
       }
     },
     get options() {
@@ -116,7 +117,7 @@ const sleep = (ms) => new Promise((r) => global.setTimeout(r, ms));
   try { vm.runInContext(js, sandbox, { filename: 'longform.html' }); }
   catch (err) { errors.push('boot: ' + err.message); }
 
-  await new Promise((r) => global.setTimeout(r, 400)); console.log("SYSBAR", document.getElementById("sysbar").textContent, "BOOKHTML", document.getElementById("book").innerHTML.length);console.log("TRACE", JSON.stringify(log.slice(0,6)), JSON.stringify(document.getElementById("book").value), JSON.stringify(sandbox.runId));
+  await new Promise((r) => global.setTimeout(r, 400)); console.log("APPENDLOG", JSON.stringify(appendLog.slice(0,5)));console.log("SYSBAR", document.getElementById("sysbar").textContent, "BOOKHTML", document.getElementById("book").innerHTML.length);console.log("TRACE", JSON.stringify(log.slice(0,6)), JSON.stringify(document.getElementById("book").value), JSON.stringify(sandbox.runId));
   const node = (n) => document.getElementById(n);
   const check = [];
 

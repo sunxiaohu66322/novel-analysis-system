@@ -598,6 +598,23 @@ function switchTab(tab) {
 }
 
 // 只刷新当前标签，失败只影响这一块
+async function lfAnnounceAutoArtefacts(state) {
+  // 分析完成后，大纲与前几章细纲是自动跑出来的，不需要用户再点一次
+  try {
+    const s = state || await getJson(`/longform/runs/${runId}/outline`);
+    const outline = s.outline || {};
+    const beats = s.beats || {};
+    if (outline.exists || beats.exists) {
+      const bits = [];
+      if (outline.exists) bits.push(`大纲 ${outline.parts || 0} 幕${outline.degraded ? '（兜底）' : ''}`);
+      if (beats.exists) bits.push(`细纲 ${beats.files || beats.chapters || 0} 章`);
+      safeSet('structure-status', `已自动产出：${bits.join(' · ')}（可在此调整后重新生成）`);
+    }
+  } catch (err) {
+    // 状态提示失败不影响主流程
+  }
+}
+
 async function lfHydrate() {
   if (!runId) return;
   try {
@@ -830,7 +847,8 @@ async function waitJob(kind, doneCheck, onTick) {
     const s = await getJson(`/longform/runs/${runId}/outline`);
     if (onTick) onTick(s);
     const running = s.running || {};
-    if (!running[kind]) return s;
+    const flag = running[kind] === undefined ? running : running[kind];
+    if (!flag) return s;
   }
   throw new Error('等待超时');
 }
@@ -899,7 +917,7 @@ $('btn-outline').onclick = async () => {
   $('btn-outline').disabled = true;
   try {
     await getJson(`/longform/runs/${runId}/outline`, { method: 'POST' });
-    safeSet('structure-status', '大纲生成中…');
+    safeSet('structure-status', '大纲生成中…（分析跑完会自动出大纲，这里只是提前手动补一次）');
     await waitJob('outline', null, null);
     await loadStructure();
   } catch (err) {

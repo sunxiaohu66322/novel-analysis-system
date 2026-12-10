@@ -482,7 +482,11 @@ class LongformPipeline:
         max_out = self._max_out_for(budget, prompt_tokens,
                                     cap=int(budget.get("output_reserve") or 3000))
         prompt_limit = int(budget.get("max_prompt") or 0)
-        if prompt_limit and self.counter.remote_ok and prompt_tokens > prompt_limit * 1.12:
+        # 真实 tokenizer 可用：超了 12% 以上才拆批（模板开销与分隔符有边界误差）；
+        # 估算模式：不据此拆批，让模型自己报"上下文不够"再处理——估算值不能当判据。
+        over_real = self.counter.remote_ok and prompt_tokens > prompt_limit * 1.12
+        over_hard = (not self.counter.remote_ok) and prompt_limit and prompt_tokens > prompt_limit * 3.0
+        if prompt_limit and (over_real or over_hard):
             self._shrink_batch(run_id, batch, budget, reason="pre_call_budget")
             return
 

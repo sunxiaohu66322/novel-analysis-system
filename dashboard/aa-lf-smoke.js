@@ -60,13 +60,15 @@ const makeNode = (id) => {
     remove() {},
     setAttribute(k, v) { this.attrs[k] = v; },
     getAttribute(k) { return this.attrs[k]; },
+    get href() { return this._href || ''; },
+    set href(v) { this._href = String(v); },
     get textContent() { return this._text; },
     set textContent(v) { this._text = String(v); this._html = ''; },
     get innerHTML() { return this._html; },
     set innerHTML(v) { this._html = String(v); this._text = ''; },
     querySelector(sel) { return makeNode('q:' + sel); },
     qsa2() { return []; },
-    appendChild() {}, onchange: null, onclick: null, disabled: false, value: '', href: '', title: '',
+    appendChild() {}, onchange: null, onclick: null, disabled: false, value: '', title: '',
   };
   return node;
 };

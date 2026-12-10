@@ -409,11 +409,30 @@ class Indexer:
             )
         return collection_name, indexed_count
 
+    # ------------------------------------------------------------------ 分阶段入口
+    # 为什么拆：LLM 标注（8080 的 35B）和向量化（Ollama bge-m3）抢的是两套资源，
+    # 真正的瓶颈是 LLM 标注本身；把向量提前换不来速度，但分段能让面板看到真实进度、
+    # 单段失败可以只重跑那一段。
+    def run_quality(self, book_id: int, *, version: int | None = None) -> dict:
+        """质量全筛 + 参考价值评估 + 深度标注（纯 LLM 段）。"""
+
+        return self.run(book_id, version=version, only_stages={"screen", "evaluate", "annotate"})
+
+    def run_embed(self, book_id: int, *, version: int | None = None) -> dict:
+        """向量化（Ollama），不写库。"""
+
+        return self.run(book_id, version=version, only_stages={"embed"})
+
+    def run_finalize(self, book_id: int, *, version: int | None = None) -> dict:
+        """写 Qdrant + 激活版本。"""
+
+        return self.run(book_id, version=version, only_stages={"store", "sync"})
     def run(
         self,
         book_id: int,
         *,
         version: int | None = None,
+        only_stages: set[str] | None = None,
         completed_stages: set[str] | None = None,
         on_stage_complete: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
@@ -423,6 +442,12 @@ class Indexer:
 
         version = version or int(book["current_version"] or 0) + 1
         done = set(completed_stages or ())
+        only = set(only_stages or ())
+
+        def wanted(stage: str) -> bool:
+            """only_stages 为空 = 全跑；否则只跑名单里的阶段。"""
+
+            return (not only) or stage in only
         collection_name = ""
         is_epub = book["source_format"] == "epub"
         txt_path: Path | None = None
@@ -478,7 +503,9 @@ class Indexer:
                 converted = book.get("converted_path")
                 txt_path = Path(str(converted)) if converted else None
 
-            self.repository.update_book(book_id, status="screening")
+            if not wanted('screen'):
+                    pass  # 本阶段不在本次运行范围
+                self.repository.update_book(book_id, status="screening")
             if self._rule_mode():
                 marked = self._mark_all_selected(book_id, version)
                 run_log.log_event("info", f"规则模式：{marked} 个场景直接入选（跳过模型筛选/评估/标注）")
@@ -498,7 +525,9 @@ class Indexer:
                 total_items=len(scene_rows),
             )
             notify("screen")
-            self.repository.update_book(book_id, status="evaluating")
+            if not wanted('evaluate'):
+                    pass  # 本阶段不在本次运行范围
+                self.repository.update_book(book_id, status="evaluating")
             evaluator = ReferenceEvaluator(
                 repository=self.repository,
                 llm_client=self.llm_client,
@@ -529,7 +558,9 @@ class Indexer:
                     f"{evaluation_stats['evaluation_failed']} scene(s)"
                 )
 
-            self.repository.update_book(book_id, status="annotating")
+            if not wanted('annotate'):
+                    pass  # 本阶段不在本次运行范围
+                self.repository.update_book(book_id, status="annotating")
             self.repository.upsert_tag_vocab(self.vocabulary.rows)
             annotator = Annotator(
                 repository=self.repository,
@@ -549,7 +580,9 @@ class Indexer:
             )
             notify("annotate")
 
-            self.repository.update_book(book_id, status="indexing")
+            if not wanted('embed'):
+                    pass  # 本阶段不在本次运行范围
+                self.repository.update_book(book_id, status="indexing")
             all_scene_rows = [
                 dict(row)
                 for row in self.repository.list_scenes(book_id, version)
@@ -632,4 +665,3 @@ class Indexer:
                 },
             )
             raise
-

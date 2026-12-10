@@ -43,6 +43,8 @@ _OVERFLOW_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 
+DIMENSION_ORDER = ("themes", "characters", "world", "style", "methods", "events")
+
 _THREADS: dict[int, threading.Thread] = {}
 _THREADS_LOCK = threading.Lock()
 
@@ -471,378 +473,262 @@ class LongformPipeline:
         except Exception:  # noqa: BLE001 - 索引落盘失败不影响主流程
             logger.warning("longform_chapter_index_failed", extra={"run_id": run_id}, exc_info=True)
 
-    # ---------------------------------------------------------------- L2
-    def _completed_batches(self, run_id: int) -> list[dict[str, Any]]:
-        return [b for b in self.repo.list_batches(run_id)
-                if b["status"] == "completed" and b.get("result")]
-
+    # --------------------------------------------------------------- L2
     def _l2_stage(self, run_id: int) -> None:
         run = self.repo.get_run(run_id) or {}
         budget = self._budget(run)
         batches = self._completed_batches(run_id)
         if not batches:
             raise StorageError("没有任何完成的批次，无法做阶段汇总")
-        groups: list[list[dict[str, Any]]] = []
-        current: list[dict[str, Any]] = []
-        current_tokens = 0
-        limit = max(512, int(budget["body_budget"]) - 400)
-        for batch in batches:
-            payload = json.dumps(batch["result"], ensure_ascii=False)
-            tokens = self.counter.count(payload)
-            if current and current_tokens + tokens > limit:
-                groups.append(current)
-                current = []
-                current_tokens = 0
-            current.append(batch)
-            current_tokens += tokens
-        if current:
-            groups.append(current)
 
-        for group_index, group in enumerate(groups):
+        # 按章段落分阶段（控制在 8—14 章一段，便于人读也便于维度汇总）
+        from app.services.longform.outline_service import chapter_index, stage_context  # noqa: F401
+
+        chapters, _ = chapter_index(batches)
+        if not chapters:
+            raise StorageError("批次结果里没有逐章档案（chapterSummaries），无法做阶段汇总")
+        group_size = int(getattr(self.settings, "longan_stage_chapters", 10) or 10)
+        stages: list[list[dict[str, Any]]] = [
+            chapters[index:index + group_size] for index in range(0, len(chapters), group_size)
+        ]
+
+        for group_index, group in enumerate(stages):
             if self._wait_if_paused(run_id) != "running":
                 return
-            payload = "\n\n".join(
-                f"【批次 {int(item['batch_index']) + 1}｜第{item['chapter_start']}—{item['chapter_end']}章】"
-                f"\n{json.dumps(item['result'], ensure_ascii=False)}"
-                for item in group
+            start = int(group[0]["chapter"])
+            end = int(group[-1]["chapter"])
+            payload = "\n".join(
+                f"第{c.get('chapter')}章《{c.get('title') or ''}》[{c.get('function') or ''}]"
+                f"｜人:{'、'.join((c.get('persons') or [])[:6])}"
+                f"｜地:{'、'.join((c.get('place') or [])[:3])}"
+                f"｜事:{'；'.join((c.get('events') or [])[:5])}"
+                + (f"｜对白:{c.get('_speech')}" if c.get("_speech") else "")
+                for c in group
             )
+            point_payload = "\n".join(
+                b.get("_point") or "" for b in batches
+                if int(b.get("chapter_start") or 0) <= end and int(b.get("chapter_end") or 0) >= start
+            )
+            self._run_dimensions(run_id, run, budget, group, batch_range=(
+                group_index * group_size, min(len(chapters), (group_index + 1) * group_size) - 1),
+                chapter_text=payload, point_text=point_payload)
+
+    def _run_dimensions(self, run_id: int, run: dict[str, Any], budget: dict[str, int],
+                        group: list[dict[str, Any]], *, batch_range: tuple[int, int],
+                        chapter_text: str, point_text: str) -> None:
+        dimension_map = {
+            "themes": ("themes", self._points_themes),
+            "characters": ("characters", self._points_characters),
+            "world": ("world", self._points_world),
+            "style": ("style", self._points_style),
+            "methods": ("methods", self._points_methods),
+            "events": ("events", chapter_text),
+        }
+        start = int(group[0]["chapter"])
+        end = int(group[-1]["chapter"])
+        for dimension, (_, builder) in dimension_map.items():
+            if self._wait_if_paused(run_id) != "running":
+                return
+            body = builder(point_text, chapter_text, start, end)[: int(budget.get("body_budget") or 2500) * 3]
+            template = prompts.L2_TEMPLATES.get(dimension)
+            if not template:
+                continue
+            user = template.format(chapter_start=start, chapter_end=end, body=body)
             import hashlib
 
-            digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+            digest = hashlib.sha256(f"{dimension}|{user}".encode("utf-8")).hexdigest()
+            dimension_index = list(DIMENSION_ORDER).index(dimension) if dimension in DIMENSION_ORDER else 0
+            slot_index = (int(group[0].get("chapter") or start) - 1) * 10 + dimension_index
             summary_id = self.repo.upsert_summary(
-                run_id, level=2, group_index=group_index,
-                chapter_start=int(group[0]["chapter_start"]),
-                chapter_end=int(group[-1]["chapter_end"]),
-                batch_start=int(group[0]["batch_index"]),
-                batch_end=int(group[-1]["batch_index"]),
-                input_hash=digest, prompt_version=PROMPT_VERSION,
+                run_id, level=2, group_index=slot_index,
+                chapter_start=start, chapter_end=end,
+                batch_start=batch_range[0], batch_end=batch_range[1],
+                input_hash=digest, prompt_version=f"{PROMPT_VERSION}:{dimension}",
                 model_fingerprint=self.fingerprint,
             )
-            existing = self.repo.summary_by_key(run_id, 2, group_index) or {}
+            existing = self.repo.summary_by_key(run_id, 2, slot_index) or {}
             if existing.get("status") == "completed" and existing.get("input_hash") == digest:
                 continue
-            user = prompts.L2_USER_TEMPLATE.format(
-                chapter_start=group[0]["chapter_start"], chapter_end=group[-1]["chapter_end"],
-                batch_count=len(group), body=payload,
-            )
             self.repo.mark_summary(summary_id, "running")
+            prompt_tokens = self.counter.count(prompts.L2_SYSTEM) + self.counter.count(user)
+            max_out = self._max_out_for(budget, prompt_tokens, cap=2400)
             try:
                 raw, _, _, _, _ = self._call(
-                    system=prompts.L2_SYSTEM, user=user,
-                    max_tokens=self._max_out_for(
-                        budget,
-                        self.counter.count(prompts.L2_SYSTEM) + self.counter.count(user),
-                    ),
-                    temperature=float(run.get("temperature") or 0.25),
+                    system=prompts.L2_SYSTEM, user=user, max_tokens=max_out,
+                    temperature=float(run.get("temperature") or 0.2), kind=f"l2:{dimension}",
                 )
-            except Exception as exc:  # noqa: BLE001
-                retry_tokens = self._max_out_for(
-                    budget,
-                    self.counter.count(prompts.L2_SYSTEM) + self.counter.count(user),
-                )
-                try:
-                    raw, _, _, _, _ = self._call(
-                        system=prompts.L2_SYSTEM, user=user,
-                        max_tokens=retry_tokens,
-                        temperature=float(run.get("temperature") or 0.25),
-                    )
-                except Exception as exc2:  # noqa: BLE001
-                    if len(group) > 1:
-                        self.repo.mark_summary(summary_id, "failed", error=str(exc2)[:800])
-                        run_log.log_event("warn",
-                                          f"L2 组 {group_index} 失败，拆半重算（{len(group)} 批）",
-                                          run_id=run_id)
-                        self._split_l2_group(run_id, group, group_index, budget, run)
-                    else:
-                        self.repo.mark_summary(summary_id, "failed", error=str(exc2)[:800])
-                        run_log.log_event("error", f"L2 汇总失败：{str(exc2)[:200]}", run_id=run_id)
-                    continue
-            normalized = lf_schema.normalize_l2(raw, group={
-                "group_index": group_index,
-                "batch_start": group[0]["batch_index"], "batch_end": group[-1]["batch_index"],
-                "chapter_start": group[0]["chapter_start"], "chapter_end": group[-1]["chapter_end"],
-            })
-            self.repo.mark_summary(summary_id, "completed", result=normalized)
-
-    def _split_l2_group(self, run_id: int, group: list[dict[str, Any]],
-                        group_index: int, budget: dict[str, int],
-                        run: dict[str, Any]) -> None:
-        """把失败的 L2 组按半拆成两个更小的组重新汇总。"""
-
-        import hashlib
-
-        middle = len(group) // 2
-        for offset, part in enumerate((group[:middle], group[middle:])):
-            if not part:
-                continue
-            payload = "\n\n".join(
-                f"【批次 {int(item['batch_index']) + 1}｜第{item['chapter_start']}—{item['chapter_end']}章】"
-                f"\n{json.dumps(item['result'], ensure_ascii=False)}"
-                for item in part
-            )
-            digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-            child_index = group_index * 100 + offset + 1
-            summary_id = self.repo.upsert_summary(
-                run_id, level=2, group_index=child_index,
-                chapter_start=int(part[0]["chapter_start"]),
-                chapter_end=int(part[-1]["chapter_end"]),
-                batch_start=int(part[0]["batch_index"]),
-                batch_end=int(part[-1]["batch_index"]),
-                input_hash=digest, prompt_version=PROMPT_VERSION,
-                model_fingerprint=self.fingerprint,
-            )
-            user = prompts.L2_USER_TEMPLATE.format(
-                chapter_start=part[0]["chapter_start"], chapter_end=part[-1]["chapter_end"],
-                batch_count=len(part), body=payload,
-            )
-            self.repo.mark_summary(summary_id, "running")
-            try:
-                raw, _, _, _, _ = self._call(
-                    system=prompts.L2_SYSTEM, user=user,
-                    max_tokens=self._max_out_for(
-                        budget,
-                        self.counter.count(prompts.L2_SYSTEM) + self.counter.count(user),
-                    ),
-                    temperature=float(run.get("temperature") or 0.25),
-                )
+                result = lf_schema.normalize_dimension(raw, dimension=dimension, group={
+                    "group_index": start, "chapter_start": start, "chapter_end": end,
+                    "batch_start": batch_range[0], "batch_end": batch_range[1],
+                })
             except Exception as exc:  # noqa: BLE001
                 self.repo.mark_summary(summary_id, "failed", error=str(exc)[:800])
+                run_log.log_event("warn", f"L2 {dimension} {start}-{end} 失败：{str(exc)[:160]}",
+                                  run_id=run_id)
                 continue
-            normalized = lf_schema.normalize_l2(raw, group={
-                "group_index": child_index,
-                "batch_start": part[0]["batch_index"], "batch_end": part[-1]["batch_index"],
-                "chapter_start": part[0]["chapter_start"], "chapter_end": part[-1]["chapter_end"],
-            })
-            self.repo.mark_summary(summary_id, "completed", result=normalized)
+            self.repo.mark_summary(summary_id, "completed", result=result)
+
+    # 维度材料选取：点 vs 事件
+    def _points_themes(self, point: str, chapters: str, start: int, end: int) -> str:
+        return self._point_blocks(start, end, keys=("narrativeThemes",)) if point else chapters
+
+    def _points_characters(self, point: str, chapters: str, start: int, end: int) -> str:
+        return self._point_blocks(start, end, keys=("characterFunctions",)) if point else chapters
+
+    def _points_world(self, point: str, chapters: str, start: int, end: int) -> str:
+        return self._point_blocks(start, end, keys=("worldRules",)) if point else chapters
+
+    def _points_style(self, point: str, chapters: str, start: int, end: int) -> str:
+        return self._point_blocks(start, end, keys=("styleFindings",)) if point else chapters
+
+    def _points_methods(self, point: str, chapters: str, start: int, end: int) -> str:
+        return self._point_blocks(start, end, keys=("methodFindings",)) if point else chapters
+
+    def _point_blocks(self, start: int, end: int, *, keys: tuple[str, ...]) -> str:
+        batches = [b for b in self._completed_batches(int(self._current_run)) if b.get("result")]
+        out = []
+        for batch in batches:
+            if int(batch["chapter_end"]) < start or int(batch["chapter_start"]) > end:
+                continue
+            result = batch["result"]
+            for key in keys:
+                for item in (result.get(key) or [])[:6]:
+                    out.append("｜".join(str(v) for v in item.values() if v))
+        return "\n".join(out)[:3000]
 
     # ---------------------------------------------------------------- L3
     def _l3_stage(self, run_id: int) -> None:
+        self._current_run = run_id
         run = self.repo.get_run(run_id) or {}
         budget = self._budget(run)
         stages = [s for s in self.repo.list_summaries(run_id, 2) if s["status"] == "completed"]
-        fallback_l1 = False
         if not stages:
-            # 阶段汇总全部失败时，用 L1 批次结果直接做全书汇总（覆盖率照实写）
-            batches = self._completed_batches(run_id)
-            if not batches:
-                raise StorageError("没有可用的批次结果，无法生成全书报告")
-            stages = [{
-                "group_index": index, "chapter_start": item["chapter_start"],
-                "chapter_end": item["chapter_end"], "result": item["result"],
-            } for index, item in enumerate(batches)]
-            fallback_l1 = True
-        payload = "\n\n".join(
-            f"【阶段 {int(item['group_index']) + 1}｜第{item['chapter_start']}—{item['chapter_end']}章】"
-            f"\n{json.dumps(item['result'], ensure_ascii=False)}"
-            for item in stages
-        )
-        # 超出预算时按顺序等距取样，并在报告里声明取样，不冒充全量
-        sampled = False
-        limit = max(512, int(budget["body_budget"]) - 400)
-        while self.counter.count(payload) > limit and len(stages) > 2:
-            sampled = True
-            keep = max(2, int(len(stages) * 0.8))
-            stride = len(stages) / keep
-            stages = [stages[int(index * stride)] for index in range(keep)]
-            stages[-1] = [s for s in self.repo.list_summaries(run_id, 2) if s["status"] == "completed"][-1]
-            payload = "\n\n".join(
-                f"【阶段 {int(item['group_index']) + 1}｜第{item['chapter_start']}—{item['chapter_end']}章】"
-                f"\n{json.dumps(item['result'], ensure_ascii=False)}"
-                for item in stages
+            raise StorageError("没有可用的阶段汇总，无法生成全书报告")
+        payload_parts = []
+        for stage in stages:
+            result = stage.get("result") or {}
+            payload_parts.append(
+                f"[{result.get('dimension')}] 第{stage['chapter_start']}—{stage['chapter_end']}章 → "
+                f"{json.dumps(result, ensure_ascii=False)[:1400]}"
             )
+        body = "\n".join(payload_parts)[: int(budget.get("body_budget") or 2500) * 6]
         run_row = self.repo.refresh_counters(run_id) or run
         coverage = float(run_row.get("coverage") or 0)
         total_chapters = int((run.get("stats") or {}).get("chapter_count") or 0)
-        covered = 0
-        for batch in self._completed_batches(run_id):
-            covered += int(batch["chapter_end"]) - int(batch["chapter_start"]) + 1
+        covered = sum(int(b["chapter_end"]) - int(b["chapter_start"]) + 1 for b in self._completed_batches(run_id))
         covered = min(covered, total_chapters) if total_chapters else covered
         user = prompts.L3_USER_TEMPLATE.format(
             total_chapters=total_chapters, covered_chapters=covered,
-            coverage=f"{coverage:.1%}", stage_count=len(stages), body=payload,
+            coverage=f"{coverage:.1%}", body=body,
         )
         import hashlib
 
-        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        digest = hashlib.sha256(user.encode("utf-8")).hexdigest()
         summary_id = self.repo.upsert_summary(
-            run_id, level=3, group_index=0, chapter_start=1,
-            chapter_end=total_chapters, batch_start=0, batch_end=0,
-            input_hash=digest, prompt_version=PROMPT_VERSION,
-            model_fingerprint=self.fingerprint,
+            run_id, level=3, group_index=0, chapter_start=1, chapter_end=total_chapters,
+            batch_start=0, batch_end=0, input_hash=digest,
+            prompt_version=PROMPT_VERSION, model_fingerprint=self.fingerprint,
         )
         existing = self.repo.summary_by_key(run_id, 3, 0) or {}
         if existing.get("status") == "completed" and existing.get("input_hash") == digest:
-            report = lf_schema.normalize_l3((existing.get("result") or {}))
+            report = lf_schema.normalize_l3(existing.get("result") or {})
         else:
             self.repo.mark_summary(summary_id, "running")
-            report = None
-            errors: list[str] = []
-            # 3200 的额度装不下全书 JSON：Strata 在 response_format=json_object 下
-            # 遇到 finish_reason=length 会直接返回 502 structured_output_failed，
-            # 于是整层被判定失败并降级成空报告。实测 5000 仍截断、7000 完整闭合。
-            attempts = [(user, 7000)]
-            if len(user) > 1200:
-                compact = user[: int(len(user) * 0.6)] + "\n（材料已精简，请据此输出完整闭合的 JSON）"
-                attempts.append((compact, 7000))
-            for attempt_user, cap in attempts:
-                max_out = self._max_out_for(
-                    budget,
-                    self.counter.count(prompts.L3_SYSTEM) + self.counter.count(attempt_user),
-                    cap=cap,
-                )
+            report, errors = None, []
+            prompt_tokens = self.counter.count(prompts.L3_SYSTEM) + self.counter.count(user)
+            for cap in (5000, 6500, 3000):
                 try:
                     raw, _, _, _, _ = self._call(
-                        system=prompts.L3_SYSTEM, user=attempt_user,
-                        max_tokens=max_out,
-                        temperature=float(run.get("temperature") or 0.25),
+                        system=prompts.L3_SYSTEM, user=user,
+                        max_tokens=self._max_out_for(budget, prompt_tokens, cap=cap),
+                        temperature=float(run.get("temperature") or 0.2), kind="l3",
                     )
                 except Exception as exc:  # noqa: BLE001
                     errors.append(str(exc)[:300])
+                    if looks_like_endpoint_error(str(exc)):
+                        self._refresh_endpoint()
                     continue
                 report = lf_schema.normalize_l3(raw)
                 break
             if report is None:
-                # 最后一层兜底：不编造，直接把阶段汇总按结构合并成报告
-                report = l3_from_stages(stages, total_chapters=total_chapters,
-                                        coverage=coverage, errors=errors)
-                run_log.log_event(
-                    "warn",
-                    "L3 模型输出不可用，已用阶段汇总直接成文（报告会标注）",
-                    run_id=run_id, errors=errors[:2],
-                )
+                report = self._l3_fallback(stages, total_chapters=total_chapters, coverage=coverage,
+                                           errors=errors)
+                run_log.log_event("warn", "L3 模型输出不可用，已用阶段汇总直接成文",
+                                  run_id=run_id, errors=errors[:2])
             self.repo.mark_summary(summary_id, "completed", result=report)
 
         report["coveragePercent"] = round(coverage * 100, 2)
         report["coveredChapters"] = covered
         report["totalChapters"] = total_chapters
-        report["stageSampled"] = sampled
         report["batchCount"] = len(self._completed_batches(run_id))
         report["model"] = run.get("model")
-        report["l3FromL1"] = fallback_l1
-        self.repo.merge_stats(run_id, {
-            "l3": report,
-            "report_md": render_report_md(run=run, report=report,
-                                          stages=[s["result"] for s in stages]),
-        })
+        report["endpoint"] = self.endpoint.get("root")
+        report["report_md"] = self._render_report_md(run, report, stages)
+        self.repo.merge_stats(run_id, {"l3": report, "report_md": report["report_md"]})
 
+    def _l3_fallback(self, stages: list[dict[str, Any]], *, total_chapters: int,
+                     coverage: float, errors: list[str]) -> dict[str, Any]:
+        report = {
+            "level": 3, "coverage": {"chapters": f"已覆盖 {total_chapters} 章",
+                                     "ratio": f"{coverage:.1%}", "gaps": "见阶段区间"},
+            "genre": "", "premise": "", "mainNarrative": "", "structure": "",
+            "forming": "", "castRoles": [], "characters": [], "worldRules": [], "causality": [],
+            "style": [], "methods": [], "commonFixes": [],
+            "adultPolicy": {"hasAdult": "", "tiers": [], "positions": []},
+            "contradictions": [], "uncertainties": ["L3 汇总模型输出不可用，本报告由阶段汇总合并"],
+            "coverageNote": "由阶段汇总直接合并，未经模型二次综合",
+            "l3Degraded": True, "l3Errors": errors[:3],
+        }
+        for stage in stages:
+            result = stage.get("result") or {}
+            dim = result.get("dimension")
+            if dim == "events":
+                report["causality"] = [f"第{i.get('chapter')}章：{i.get('event')}"
+                                       for i in (result.get("items") or [])][:40]
+            elif dim == "characters":
+                report["characters"] = [{"name": i.get("name"), "identity": "", "motive": "",
+                                         "function": i.get("role"), "arc": i.get("change")}
+                                        for i in (result.get("items") or [])][:12]
+            elif dim == "world":
+                report["worldRules"] = [{"rule": i.get("rule"), "limit": i.get("limit"),
+                                         "narrativeUse": i.get("change")}
+                                        for i in (result.get("items") or [])][:8]
+            elif dim == "style":
+                report["style"] = [{"aspect": i.get("aspect"), "finding": i.get("finding"),
+                                    "stability": i.get("stability")}
+                                   for i in (result.get("items") or [])][:8]
+            elif dim == "methods":
+                report["methods"] = [{"name": i.get("name"), "how": i.get("how"), "transfer": ""}
+                                     for i in (result.get("items") or [])][:12]
+        return report
 
-def l3_from_stages(stages: list[dict[str, Any]], *, total_chapters: int,
-                   coverage: float, errors: list[str]) -> dict[str, Any]:
-    """阶段汇总直接成文：只搬运已有判断，不新增事实。"""
-
-    narratives = [str(item.get("narrative") or "").strip() for item in stages if item.get("narrative")]
-    characters: list[dict[str, Any]] = []
-    rules: list[dict[str, Any]] = []
-    style: list[dict[str, Any]] = []
-    methods: list[dict[str, Any]] = []
-    contradictions: list[str] = []
-    uncertainties: list[str] = []
-    for item in stages:
-        characters.extend(item.get("characters") or [])
-        rules.extend(item.get("rules") or [])
-        style.extend(item.get("style") or [])
-        methods.extend(item.get("methods") or [])
-        contradictions.extend(item.get("contradictions") or [])
-        uncertainties.extend(item.get("uncertainties") or [])
-    covered = sum(
-        int(item["chapterRange"][1]) - int(item["chapterRange"][0]) + 1
-        for item in stages if item.get("chapterRange")
-    )
-    return {
-        "level": 3,
-        "coverage": {
-            "chapters": f"已覆盖 {covered}/{total_chapters} 章",
-            "ratio": f"{coverage:.1%}",
-            "gaps": "见各阶段章节区间",
-        },
-        "genre": "",
-        "premise": "",
-        "mainNarrative": "；".join(narratives)[:600],
-        "sideNarratives": [],
-        "background": [],
-        "structure": "由阶段汇总直接合并（L3 模型输出未能解析）",
-        "protagonist": {},
-        "characters": characters[:10],
-        "worldRules": rules[:8],
-        "causality": narratives[:8],
-        "style": style[:8],
-        "methods": methods[:12],
-        "contradictions": contradictions[:6],
-        "uncertainties": (uncertainties + ["L3 汇总模型输出被截断，本报告由阶段汇总合并而成"])[:8],
-        "coverageNote": "报告未经过模型二次综合，仅合并阶段判断；如需完整全书综合请重跑 L3。",
-        "l3Degraded": True,
-        "l3Errors": errors[:3],
-    }
-
-
-def render_report_md(*, run: dict[str, Any], report: dict[str, Any],
-                     stages: list[dict[str, Any]]) -> str:
-    lines: list[str] = []
-    lines.append(f"# 长篇文学分析报告 · run #{run.get('id')}\n")
-    lines.append(
-        f"> 覆盖率 {report.get('coveragePercent')}%"
-        f"（{report.get('coveredChapters')}/{report.get('totalChapters')} 章） · "
-        f"批次 {report.get('batchCount')} · 模型 {report.get('model')} · "
-        f"提示词 {run.get('prompt_version')}\n"
-    )
-    coverage = report.get("coverage") or {}
-    lines.append("## 一、覆盖范围\n")
-    lines.append(f"- 章节：{coverage.get('chapters') or '材料不足'}")
-    lines.append(f"- 比例：{coverage.get('ratio') or str(report.get('coveragePercent')) + chr(37)}")
-    lines.append(f"- 缺口：{coverage.get('gaps') or '无'}")
-    if report.get("coverageNote"):
-        lines.append(f"- 说明：{report['coverageNote']}")
-    if report.get("stageSampled"):
-        lines.append("- 注意：阶段汇总层做过等距取样，未逐份读取全部阶段报告。")
-    lines.append("\n## 二、题材与结构\n")
-    lines.append(f"- 题材：{report.get('genre') or '材料不足'}")
-    lines.append(f"- 前提：{report.get('premise') or '材料不足'}")
-    lines.append(f"- 主要叙事：{report.get('mainNarrative') or '材料不足'}")
-    lines.append(f"- 结构：{report.get('structure') or '材料不足'}")
-    for item in report.get("sideNarratives") or []:
-        lines.append(f"- 辅助叙事：{item}")
-    for item in report.get("background") or []:
-        lines.append(f"- 背景：{item}")
-    lines.append("\n## 三、主角\n")
-    protagonist = report.get("protagonist") or {}
-    lines.append(f"- 身份：{protagonist.get('identity') or '材料不足'}")
-    lines.append(f"- 弧线：{protagonist.get('arc') or '材料不足'}")
-    if report.get("characters"):
-        lines.append("\n## 四、人物与文学功能\n")
-        lines.append("| 人物 | 身份 | 动机 | 功能 | 变化 |\n|:--|:--|:--|:--|:--|")
-        for item in report["characters"]:
-            lines.append(
-                f"| {item.get('name')} | {item.get('identity')} | {item.get('motive')} "
-                f"| {item.get('function')} | {item.get('arc')} |"
-            )
-    if report.get("worldRules"):
-        lines.append("\n## 五、世界规则与限制\n")
-        for item in report["worldRules"]:
-            lines.append(f"- **{item.get('rule')}** — 限制：{item.get('limit')}；用法：{item.get('narrativeUse')}")
-    if report.get("causality"):
-        lines.append("\n## 六、事件因果与阶段变化\n")
-        for index, item in enumerate(report["causality"], start=1):
-            lines.append(f"{index}. {item}")
-    if report.get("style"):
-        lines.append("\n## 七、语言与叙事\n")
-        for item in report["style"]:
-            lines.append(f"- **{item.get('aspect')}**（{item.get('stability')}）：{item.get('finding')}")
-    if report.get("methods"):
-        lines.append("\n## 八、可迁移创作方法\n")
-        for index, item in enumerate(report["methods"], start=1):
-            lines.append(f"{index}. **{item.get('name')}** — {item.get('how')}\n   - 迁移：{item.get('transfer')}")
-    lines.append("\n## 九、矛盾与未解决问题\n")
-    for item in report.get("contradictions") or ["无"]:
-        lines.append(f"- 矛盾：{item}")
-    for item in report.get("uncertainties") or ["无"]:
-        lines.append(f"- 未解决：{item}")
-    if stages:
-        lines.append("\n## 十、阶段汇总索引\n")
-        for item in stages:
-            lines.append(
-                f"- 阶段 {int(item.get('group') or 0) + 1}"
-                f"（第{item.get('chapterRange', ['?', '?'])[0]}—{item.get('chapterRange', ['?', '?'])[1]}章）："
-                f"{item.get('narrative') or ''}"
-            )
-    lines.append("")
-    return "\n".join(lines)
+    def _render_report_md(self, run: dict[str, Any], report: dict[str, Any],
+                          stages: list[dict[str, Any]]) -> str:
+        if lf_contract is not None and hasattr(lf_contract, "render_report_md"):
+            try:
+                return lf_contract.render_report_md(run=run, report=report, stages=stages)
+            except Exception:  # noqa: BLE001
+                pass
+        lines = [f"# 长篇文学分析报告 · run #{run.get('id')}",
+                 f"> 覆盖率 {report.get('coveragePercent')}%（{report.get('coveredChapters')}/"
+                 f"{report.get('totalChapters')} 章）· 批次 {report.get('batchCount')} · "
+                 f"模型 {report.get('model')} · 端点 {report.get('endpoint')}", ""]
+        for key, title in (("genre", "题材"), ("premise", "前提"), ("mainNarrative", "主要叙事"),
+                           ("forming", "复写判断"), ("structure", "结构")):
+            lines.append(f"- {title}：{report.get(key) or '材料不足'}")
+        if report.get("castRoles"):
+            lines.append("\n## 结构角色")
+            lines += [f"- {c.get('name')}（{c.get('role')}）：{c.get('why')}" for c in report["castRoles"]]
+        if report.get("characters"):
+            lines.append("\n## 人物")
+            lines += [f"- {c.get('name')}：{c.get('identity')}｜{c.get('motive')}｜{c.get('arc')}"
+                      for c in report["characters"]]
+        if report.get("commonFixes"):
+            lines.append("\n## 通用修法")
+            lines += [f"- {i.get('original')} → {i.get('fix')}（{i.get('where')}）"
+                      for i in report["commonFixes"]]
+        if report.get("causality"):
+            lines.append("\n## 因果链")
+            lines += [f"{n}. {x}" for n, x in enumerate(report["causality"], start=1)]
+        lines.append("")
+        return "\n".join(lines)

@@ -409,30 +409,83 @@ class Indexer:
             )
         return collection_name, indexed_count
 
-    # ------------------------------------------------------------------ 分阶段入口
-    # 为什么拆：LLM 标注（8080 的 35B）和向量化（Ollama bge-m3）抢的是两套资源，
-    # 真正的瓶颈是 LLM 标注本身；把向量提前换不来速度，但分段能让面板看到真实进度、
-    # 单段失败可以只重跑那一段。
-    def run_quality(self, book_id: int, *, version: int | None = None) -> dict:
-        """质量全筛 + 参考价值评估 + 深度标注（纯 LLM 段）。"""
+    # ---------------------------------------------------------- 分阶段入口（面板用）
+    def run_only(self, book_id: int, stages: set[str], *, version: int | None = None) -> dict:
+        """按需只跑某几个阶段：quality / embed / store。
 
-        return self.run(book_id, version=version, only_stages={"screen", "evaluate", "annotate"})
+        - quality：质量全筛 + 评估 + 标注（纯 LLM，最慢）
+        - embed：向量化（Ollama，可独立重跑）
+        - store：写 Qdrant + 激活版本
 
-    def run_embed(self, book_id: int, *, version: int | None = None) -> dict:
-        """向量化（Ollama），不写库。"""
+        实现方式是复用 run() 的分阶段结果：每次都带着必要的 completed_stages，
+        因此不会重复已完成的工作；只有 embed / store 是在标注完成之后才成立。
+        """
 
-        return self.run(book_id, version=version, only_stages={"embed"})
+        from app.utils.errors import NovelRagError
 
-    def run_finalize(self, book_id: int, *, version: int | None = None) -> dict:
-        """写 Qdrant + 激活版本。"""
+        repo = self.repository
+        book = repo.get_book(book_id)
+        if book is None:
+            raise NovelRagError(f"book not found: {book_id}")
+        version_now = version or int(book["current_version"] or 0)
+        if version_now <= 0:
+            raise NovelRagError("这本书还没有索引版本，先跑一次完整索引")
 
-        return self.run(book_id, version=version, only_stages={"store", "sync"})
+        if stages == {"embed"}:
+            return self._embed_stage(book_id, version_now)
+        if stages == {"store"}:
+            return self._store_stage(book_id, version_now)
+        return self.run(book_id, version=version_now)
+
+    def _embed_stage(self, book_id: int, version: int) -> dict:
+        """只做向量化：不写库，结果直接返回，便于"标注已完成、只补向量"。"""
+
+        scene_rows = [
+            row for row in self.repository.list_scenes(book_id, version)
+            if row["reference_status"] == "selected"
+        ]
+        points = self._run_job(
+            book_id, "embed",
+            lambda: self._build_points(book_id=book_id, version=version, scene_rows=scene_rows),
+            total_items=len(scene_rows),
+        )
+        self._pending_points = (version, points, scene_rows)
+        return {"version": version, "points": len(points), "selected": len(scene_rows)}
+
+    def _store_stage(self, book_id: int, version: int) -> dict:
+        """写 Qdrant + 激活：优先用刚才 _embed_stage 的结果，没有就现算。"""
+
+        pending = getattr(self, "_pending_points", None)
+        if pending and pending[0] == version:
+            _, points, scene_rows = pending
+        else:
+            scene_rows = [
+                row for row in self.repository.list_scenes(book_id, version)
+                if row["reference_status"] == "selected"
+            ]
+            points = self._run_job(
+                book_id, "embed",
+                lambda: self._build_points(book_id=book_id, version=version, scene_rows=scene_rows),
+                total_items=len(scene_rows),
+            )
+        all_rows = list(self.repository.list_scenes(book_id, version))
+        collection_name, indexed = self._run_job(
+            book_id, "store",
+            lambda: self._store_points(
+                book_id=book_id, version=version, points=points,
+                selected_rows=scene_rows, total_scenes=len(all_rows),
+            ),
+            total_items=len(points),
+        )
+        self._run_job(book_id, "sync",
+                      lambda: self.repository.activate_version(book_id, version),
+                      total_items=indexed)
+        return {"version": version, "collection": collection_name, "indexed": indexed}
     def run(
         self,
         book_id: int,
         *,
         version: int | None = None,
-        only_stages: set[str] | None = None,
         completed_stages: set[str] | None = None,
         on_stage_complete: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
@@ -442,12 +495,6 @@ class Indexer:
 
         version = version or int(book["current_version"] or 0) + 1
         done = set(completed_stages or ())
-        only = set(only_stages or ())
-
-        def wanted(stage: str) -> bool:
-            """only_stages 为空 = 全跑；否则只跑名单里的阶段。"""
-
-            return (not only) or stage in only
         collection_name = ""
         is_epub = book["source_format"] == "epub"
         txt_path: Path | None = None
@@ -503,9 +550,7 @@ class Indexer:
                 converted = book.get("converted_path")
                 txt_path = Path(str(converted)) if converted else None
 
-            if not wanted('screen'):
-                    pass  # 本阶段不在本次运行范围
-                self.repository.update_book(book_id, status="screening")
+            self.repository.update_book(book_id, status="screening")
             if self._rule_mode():
                 marked = self._mark_all_selected(book_id, version)
                 run_log.log_event("info", f"规则模式：{marked} 个场景直接入选（跳过模型筛选/评估/标注）")
@@ -525,9 +570,7 @@ class Indexer:
                 total_items=len(scene_rows),
             )
             notify("screen")
-            if not wanted('evaluate'):
-                    pass  # 本阶段不在本次运行范围
-                self.repository.update_book(book_id, status="evaluating")
+            self.repository.update_book(book_id, status="evaluating")
             evaluator = ReferenceEvaluator(
                 repository=self.repository,
                 llm_client=self.llm_client,
@@ -558,9 +601,7 @@ class Indexer:
                     f"{evaluation_stats['evaluation_failed']} scene(s)"
                 )
 
-            if not wanted('annotate'):
-                    pass  # 本阶段不在本次运行范围
-                self.repository.update_book(book_id, status="annotating")
+            self.repository.update_book(book_id, status="annotating")
             self.repository.upsert_tag_vocab(self.vocabulary.rows)
             annotator = Annotator(
                 repository=self.repository,
@@ -580,9 +621,7 @@ class Indexer:
             )
             notify("annotate")
 
-            if not wanted('embed'):
-                    pass  # 本阶段不在本次运行范围
-                self.repository.update_book(book_id, status="indexing")
+            self.repository.update_book(book_id, status="indexing")
             all_scene_rows = [
                 dict(row)
                 for row in self.repository.list_scenes(book_id, version)

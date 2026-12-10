@@ -456,7 +456,7 @@ async function loadStructure() {
         select.append(option);
       }
     }
-    renderChapterEvents(outline.exists);
+    loadChapterEvents();
     if (!outline.exists && !beats.exists && $('outline-body').classList.contains('hidden')) {
       $('outline-body').textContent = s.missingChapters && s.missingChapters.length && !(s.chaptersWithProfile)
         ? '这本书的批次结果里没有逐章档案（旧提示词跑出的 run）。用当前版本重跑分析后会补上。'
@@ -597,7 +597,6 @@ async function selectBookWithStructure(bookId) {
   await loadStructure();
   await loadChapterEvents();
 }
-setInterval(() => { if (runId) loadStructure(); }, 20000);
 
 loadModel();
 loadBooks();
@@ -646,3 +645,4 @@ loadLive();setInterval(loadLive,3000);
 </script>
 </body>
 </html>
+

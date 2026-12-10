@@ -2,6 +2,9 @@
 
 输入：data/converted/longform/run-{id}/rewrite-pack.json
     {globalPrompt, chapters:[{chapter,title,system,prompt,wordBudget,beats}]}
+    章块也可能带 source（原书这一章的原文）。有 source 时走「散文模式」：
+    模型直接写纯文本正文，不要求 JSON —— 两三千字的正文塞进 JSON 字段极易被
+    max_tokens 截断或把引号写坏，解析一失败整章就白跑。
 
 产物（全部落在 data/converted/longform/run-{id}/ 下，一律原子写）：
     rewrite/第NNNN章.md        逐章正文
@@ -27,6 +30,9 @@ import time
 from pathlib import Path
 from typing import Any
 
+import httpx
+
+from app.clients.llm_client import LLMRequestOptions
 from app.services import run_log
 
 logger = logging.getLogger(__name__)
@@ -221,6 +227,107 @@ class RewriteService:
             return f"{system}\n\n【全局复写指令】\n{global_prompt}"
         return system or global_prompt
 
+    def _prose_mode(self, block: dict[str, Any], pack: dict[str, Any]) -> bool:
+        """有本章原文（source）就跑散文模式；没有就沿用 JSON 模式，兼容旧复写包。"""
+
+        source = block.get("source")
+        if isinstance(source, str):
+            return bool(source.strip())
+        if isinstance(source, list):
+            return any(str(item).strip() for item in source)
+        return False
+
+    def _prose_endpoint(self, client: Any) -> tuple[str, dict[str, str], str]:
+        """从 pipeline 的 client 里取 (chat 端点, 请求头, 模型名)。
+
+        散文模式绕开 JsonLLMClient.request_json_with_options —— 它会强制
+        extract_json_object，纯正文必然解析失败且异常里不带原文。这里复用同一份
+        配置（endpoint / key / model / proxy），只是不再要求 JSON。
+        """
+
+        base_url = str(getattr(client, "base_url", "") or "").rstrip("/")
+        if not base_url:
+            primary = getattr(client, "primary", None)
+            base_url = str(getattr(primary, "base_url", "") or "").rstrip("/")
+            client = primary or client
+        if not base_url:
+            raise RuntimeError("LLM client 没有 base_url，散文模式无法调用")
+        endpoint = base_url + ("/chat/completions" if base_url.endswith("/v1")
+                               else "/v1/chat/completions")
+        headers = {"Content-Type": "application/json"}
+        api_key = str(getattr(client, "api_key", "") or "")
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        model = str(getattr(client, "model", "") or
+                    getattr(self.settings, "llm_model", "") or "")
+        return endpoint, headers, model
+
+    def _call_plain(self, *, system: str, user: str, max_tokens: int,
+                    temperature: float) -> tuple[str, int, int, float, int]:
+        """散文调用：直接 POST /chat/completions，不要 response_format，返回正文纯文本。
+
+        返回形状与 LongformPipeline._call 的五元组对齐，调用点不需要分支处理。
+        """
+
+        client = getattr(self.pipeline, "llm", None)
+        if client is None:
+            raise RuntimeError("pipeline 没有可用的 LLM client，散文模式无法调用")
+        endpoint, headers, model = self._prose_endpoint(client)
+        if not model:
+            raise RuntimeError("没有配置模型名（LLM_MODEL），散文模式无法调用")
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "temperature": temperature,
+            "max_tokens": int(max_tokens),
+        }
+        if getattr(self.settings, "llm_disable_thinking", False):
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
+
+        counter = getattr(self.pipeline, "counter", None)
+        prompt_tokens = 0
+        if counter is not None:
+            try:
+                prompt_tokens = counter.count(system) + counter.count(user)
+            except Exception:  # noqa: BLE001 - 计数失败不影响生成
+                prompt_tokens = 0
+        timeout = float(getattr(self.settings, "llm_timeout_seconds", 900) or 900)
+        http = getattr(client, "client", None)
+        started = time.monotonic()
+        if isinstance(http, httpx.Client):
+            response = http.post(endpoint, headers=headers, json=payload, timeout=timeout)
+        else:
+            with httpx.Client(timeout=timeout) as temp:
+                response = temp.post(endpoint, headers=headers, json=payload)
+        response.raise_for_status()
+        elapsed = time.monotonic() - started
+        try:
+            body = response.json()
+            message = body["choices"][0]["message"]
+            text = message.get("content") or ""
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            raise RuntimeError(f"散文响应解析失败：{exc}") from exc
+        if not isinstance(text, str):
+            text = ""
+        if not text.strip():
+            # 与 llm_client 同款兜底：有些模型把正文落在 reasoning_content
+            reasoning = message.get("reasoning_content") or ""
+            if isinstance(reasoning, str):
+                text = reasoning.strip()
+        if not text.strip():
+            raise RuntimeError("模型没有返回正文（content 为空）")
+        completion_tokens = 0
+        if counter is not None:
+            try:
+                completion_tokens = counter.count(text)
+            except Exception:  # noqa: BLE001
+                completion_tokens = 0
+        tps = completion_tokens / elapsed if elapsed > 0 else 0.0
+        return text.strip(), prompt_tokens, completion_tokens, tps, int(elapsed * 1000)
+
     # ---------------------------------------------------------------- 单章
     def render_chapter(self, run_id: int, chapter: int) -> dict[str, Any]:
         """复写一章并落盘。返回 {chapter, path, chars, model, elapsed_ms, ok, short, ...}。"""
@@ -250,12 +357,19 @@ class RewriteService:
         temperature = float(run.get("temperature") or 0.85)
         budget = self._headroom(run)
 
+        prose = self._prose_mode(block, pack)
         started = time.monotonic()
         elapsed_ms = 0
         try:
-            raw, _p_tokens, _c_tokens, _tps, elapsed_ms = self.pipeline._call(
-                system=system, user=user, max_tokens=budget, temperature=temperature,
-            )
+            if prose:
+                plain, _p_tokens, _c_tokens, _tps, elapsed_ms = self._call_plain(
+                    system=system, user=user, max_tokens=budget, temperature=temperature,
+                )
+                raw = {"body": plain, "title": ""}
+            else:
+                raw, _p_tokens, _c_tokens, _tps, elapsed_ms = self.pipeline._call(
+                    system=system, user=user, max_tokens=budget, temperature=temperature,
+                )
         except Exception as exc:  # noqa: BLE001 - 单章失败不中断整轮
             elapsed = int((time.monotonic() - started) * 1000)
             logger.warning("rewrite_chapter_failed", extra={"run_id": run_id, "chapter": chapter})

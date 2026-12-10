@@ -47,7 +47,7 @@ const probe = [
 ].join('\n');
 
 const run = 'const vm = require("vm");\nconst pageJs = ' + JSON.stringify(pageJs) + ';\n' + feedSrc + '\n' + fakeDom +
-  '\nconst waitLater = (fn) => realTimeout(fn, 0);\n' +
+  '\n\n' +
   'vm.createContext(sandbox);\n' +
   'try { vm.runInContext(pageJs, sandbox, {filename:"lf"}); } catch(e){ console.log("BOOT", e.stack.split("\\n").slice(0,4).join(" | ")); }\n' +
   'const probe = ' + JSON.stringify(probe) + ';\n' +

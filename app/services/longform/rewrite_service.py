@@ -181,13 +181,13 @@ class RewriteService:
         cap = 8000
         try:
             budget = self.pipeline._budget(run) if self.pipeline is not None else {}
-            cap = min(cap, int(budget.get("safe_total") or 0) or cap)
+            safe_total = int(budget.get("safe_total") or 0)
+            # 留出提示词占位：单章正文提示词通常在 1k—3k token，这里按 2000 兜底
+            if safe_total:
+                cap = min(cap, max(1024, safe_total - 2000))
         except Exception:  # noqa: BLE001 - 预算算不出来就用保守值
             cap = 8000
-        configured = int(getattr(self.settings, "llm_default_max_tokens", 0) or 0)
-        if configured > 0:
-            cap = max(cap, configured)
-        return max(2048, cap)
+        return max(1024, cap)
 
     def _system_for(self, pack: dict[str, Any], block: dict[str, Any]) -> str:
         """复写包的 system；占位符对不上时按模板重渲染，再不行用 globalPrompt。"""

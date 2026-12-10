@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>总控 · 笔阵</title>
+<style>
+  :root{--paper:#f7f6f2;--white:#fcfbf8;--ink:#25231f;--quiet:#777168;--line:#ded9cf;--red:#ab432f;--green:#557459;--serif:"Noto Serif SC","Source Han Serif SC",SimSun,serif;--sans:"Microsoft YaHei","Segoe UI",sans-serif}
+  *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.7 var(--sans)}
+  button,input,select{font:inherit}button{cursor:pointer}
+  header{border-bottom:1px solid var(--line);background:var(--white)}.head{max-width:1180px;margin:auto;padding:20px 28px;display:flex;align-items:end;gap:16px;flex-wrap:wrap}
+  .mark{width:36px;height:36px;background:var(--red);color:#fff;display:grid;place-items:center;font:23px var(--serif);border-radius:3px}
+  .brand{font:700 22px var(--serif);letter-spacing:.06em}.subtitle{color:var(--quiet);font-size:12px}
+  .bar{margin-left:auto;display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+  .field{display:grid;gap:4px;color:var(--quiet);font-size:12px}
+  .field select{border:1px solid var(--line);background:#fff;padding:7px 10px;color:var(--ink);min-width:200px}
+  main{max-width:1180px;margin:auto;padding:22px 28px 70px}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+  .primary{background:var(--red);color:#fff;border:0;padding:9px 20px;font-weight:700}
+  .plain{border:1px solid var(--line);background:#fff;padding:8px 14px}
+  .primary:disabled,.plain:disabled{opacity:.45;cursor:default}
+  .status{min-height:22px;color:var(--quiet);font-size:13px}
+  .status.error{color:var(--red)}
+  .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:16px 0}
+  .step{border:1px solid var(--line);background:var(--white);padding:12px 14px}
+  .step b{display:block;font:700 16px var(--serif)}.step small{color:var(--quiet);font-size:12px}
+  .step.running{border-color:#c9a227;background:#fdf8e6}.step.done{border-color:#b9c7b8;background:#f2f7f1}.step.failed{border-color:#d9b0a6;background:#fbf0ed}
+  .panel{border:1px solid var(--line);background:var(--white);padding:16px 18px;margin-top:16px}
+  .panel h2{font:700 18px var(--serif);margin:0 0 10px}
+  .links{display:flex;gap:10px;flex-wrap:wrap}
+  .links a{border:1px solid var(--line);background:#fff;padding:7px 12px;text-decoration:none;color:inherit;font-size:13px}
+  .hint{color:var(--quiet);font-size:12px}
+  pre{background:#f4f1eb;border:1px solid var(--line);padding:12px;overflow:auto;font:12px/1.6 Consolas,monospace;white-space:pre-wrap;max-height:320px}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+<header><div class="head">
+  <div class="mark">总</div>
+  <div><div class="brand">总控 · 一键整条链</div><div class="subtitle">索引 → 长篇分析 → 大纲 → 细纲 → 人物卡；每步都能单独重跑</div></div>
+  <div class="bar">
+    <label class="field">书籍<select id="book"></select></label>
+    <button id="run" class="primary" type="button">一键跑通</button>
+    <a class="plain" href="/dashboard" style="text-decoration:none;color:inherit">返回观察台</a>
+  </div>
+</div>
+<div id="sysbar" style="padding:8px 18px 0;font-size:12px;color:#6b665c">正在读取模型状态…</div>
+</header>
+<main>
+  <div class="row"><div id="status" class="status">选一本书，点「一键跑通」。</div></div>
+  <div class="steps" id="steps"></div>
+  <div class="row" id="actions"></div>
+
+  <div class="panel"><h2>产物</h2><div class="links" id="links"></div><p class="hint" id="meta"></p></div>
+
+  <div class="panel"><h2>模型调用（最近 20 条）</h2><pre id="log">读取中…</pre></div>
+</main>
+<script>
+const api = '/api/v1';
+const $ = (id) => document.getElementById(id);
+let bookId = null, pipelineId = null, timer = null;
+
+const STAGES = [
+  {key: 'index', label: '索引'},
+  {key: 'analysis', label: '长篇分析'},
+  {key: 'outline', label: '大纲'},
+  {key: 'beats', label: '细纲'},
+  {key: 'cards', label: '人物卡'},
+];
+
+function setStatus(text, error) {
+  $('status').textContent = text;
+  $('status').classList.toggle('error', !!error);
+}
+
+async function getJson(url, options) {
+  const response = await fetch(api + url, options);
+  let body = null;
+  try { body = await response.json(); } catch (e) {}
+  if (!response.ok) {
+    const detail = body && body.detail;
+    throw new Error(typeof detail === 'string' ? detail : `请求失败 (${response.status})`);
+  }
+  return body;
+}
+
+function renderSteps(steps) {
+  const box = $('steps');
+  box.innerHTML = '';
+  for (const stage of STAGES) {
+    const value = (steps && steps[stage.key]) || 'pending';
+    const div = document.createElement('div');
+    div.className = 'step ' + (value === 'running' ? 'running' : value === 'done' ? 'done'
+      : value === 'failed' ? 'failed' : 'pending');
+    const b = document.createElement('b');
+    b.textContent = stage.label;
+    const small = document.createElement('small');
+    small.textContent = {pending: '未开始', running: '进行中', done: '已完成', failed: '失败'}[value] || value;
+    div.append(b, small);
+    box.append(div);
+  }
+  const actions = $('actions');
+  actions.innerHTML = '';
+  for (const stage of STAGES.slice(1)) {
+    const button = document.createElement('button');
+    button.className = 'plain';
+    button.type = 'button';
+    button.textContent = `重跑${stage.label}`;
+    button.disabled = !bookId;
+    button.onclick = () => rerun(stage.key);
+    actions.append(button);
+  }
+}
+
+async function loadBooks() {
+  const books = await getJson('/books');
+  const select = $('book');
+  select.innerHTML = '';
+  for (const b of books) {
+    const option = document.createElement('option');
+    option.value = b.id;
+    option.textContent = `${b.title}（v${b.current_version || 0}）`;
+    select.append(option);
+  }
+  if (books.length) {
+    const saved = localStorage.getItem('chain-book');
+    if (saved && books.some((b) => String(b.id) === saved)) select.value = saved;
+    selectBook(select.value);
+  } else {
+    setStatus('书库里还没有书，先去观察台导入。', true);
+  }
+}
+
+async function selectBook(id) {
+  bookId = id ? Number(id) : null;
+  if (!bookId) return;
+  localStorage.setItem('chain-book', String(bookId));
+  try {
+    const pipeline = await getJson(`/books/${bookId}/chain`);
+    pipelineId = pipeline.id;
+    renderSteps(pipeline.steps);
+    setStatus(`当前流程 #${pipelineId}：${pipeline.status} · 阶段 ${pipeline.stage}`
+      + (pipeline.error ? ` · ${pipeline.error}` : ''));
+    if (pipeline.run_id) revealLinks(pipeline.run_id);
+    if (pipeline.status === 'running') startPolling();
+  } catch (err) {
+    pipelineId = null;
+    renderSteps({});
+    setStatus('这本书还没有跑过一键流程，点「一键跑通」。');
+  }
+}
+
+function revealLinks(runId) {
+  const links = $('links');
+  links.innerHTML = '';
+  const items = [
+    ['大纲 MD', `/longform/runs/${runId}/outline.md`],
+    ['细纲合集', `/longform/runs/${runId}/beats.json`],
+    ['人物卡 MD', `/longform/runs/${runId}/cards.md`],
+    ['复写包', `/longform/runs/${runId}/rewrite-pack.json`],
+    ['成书 MD', `/longform/runs/${runId}/book.md`],
+    ['成书 TXT', `/longform/runs/${runId}/book.txt`],
+    ['长篇分析页', '/longform'],
+  ];
+  for (const [label, href] of items) {
+    const a = document.createElement('a');
+    a.textContent = label;
+    a.href = href.startsWith('/longform/runs') ? api + href : href;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    links.append(a);
+  }
+  $('meta').textContent = `run #${runId}`;
+}
+
+function startPolling() {
+  if (timer) return;
+  timer = setInterval(async () => {
+    if (!pipelineId) return;
+    try {
+      const pipeline = await getJson(`/longform/chain/${pipelineId}`);
+      renderSteps(pipeline.steps);
+      setStatus(`流程 #${pipeline.id}：${pipeline.status} · 阶段 ${pipeline.stage}`
+        + (pipeline.error ? ` · ${pipeline.error}` : ''));
+      if (pipeline.run_id) revealLinks(pipeline.run_id);
+      if (pipeline.status !== 'running') { clearInterval(timer); timer = null; }
+    } catch (err) {
+      setStatus('轮询失败：' + err.message, true);
+    }
+  }, 5000);
+}
+
+async function loadLog() {
+  try {
+    const data = await getJson('/longform/model-log?limit=20');
+    $('sysbar').textContent = `模型 ${data.configured.model} · ${data.summary.state} · `
+      + `ok ${data.summary.counts.ok} / err ${data.summary.counts.error}`;
+    $('log').textContent = (data.entries || []).map((e) =>
+      `${(e.ts || '').replace('T', ' ').slice(0, 19)}  ${e.phase}/ ${e.kind || ''}  `
+      + `${e.elapsed_ms || ''}ms  ${e.error ? String(e.error).slice(0, 90) : ''}`).join('\n') || '（暂无）';
+  } catch (err) {
+    $('sysbar').textContent = '模型状态读取失败：' + err.message;
+  }
+}
+
+async function rerun(step) {
+  if (!bookId) return;
+  try {
+    const result = await getJson(`/books/${bookId}/chain/step/${step}`, { method: 'POST' });
+    setStatus(`已重跑 ${step}：${JSON.stringify(result)}`);
+    await selectBook(String(bookId));
+  } catch (err) {
+    setStatus('重跑失败：' + err.message, true);
+  }
+}
+
+$('run').onclick = async () => {
+  if (!bookId) { setStatus('先选一本书。', true); return; }
+  $('run').disabled = true;
+  try {
+    const result = await getJson(`/books/${bookId}/chain`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({all_beats: false, cards: true}),
+    });
+    pipelineId = result.pipeline_id;
+    setStatus(`已启动流程 #${pipelineId}，分析跑完会自动出大纲与前几章细纲。`);
+    startPolling();
+    await loadLog();
+  } catch (err) {
+    setStatus('启动失败：' + err.message, true);
+  } finally {
+    $('run').disabled = false;
+  }
+};
+
+$('book').onchange = (event) => selectBook(event.target.value);
+
+renderSteps({});
+loadBooks();
+loadLog();
+setInterval(loadLog, 15000);
+</script>
+</body>
+</html>

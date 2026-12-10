@@ -91,6 +91,9 @@ const document = {
   },
 };
 
+document.getElementById('book').tagName = 'select';
+document.getElementById('beats-chapter').tagName = 'select';
+
 const log = [];
 const fakeFetch = async (url, options) => {
   global.setTimeout(function () { if (fakeFetch.boom) throw fakeFetch.boom; }, 0);

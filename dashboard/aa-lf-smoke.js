@@ -62,13 +62,17 @@ const makeNode = (id) => {
     getAttribute(k) { return this.attrs[k]; },
     get href() { return this._href || ''; },
     set href(v) { this._href = String(v); },
+    get value() { return this._value === undefined ? '' : String(this._value); },
+    set value(v) { this._value = String(v); },
+    get title() { return this._title || ''; },
+    set title(v) { this._title = String(v); },
     get textContent() { return this._text; },
     set textContent(v) { this._text = String(v); this._html = ''; },
     get innerHTML() { return this._html; },
     set innerHTML(v) { this._html = String(v); this._text = ''; },
     querySelector(sel) { return makeNode('q:' + sel); },
     qsa2() { return []; },
-    appendChild() {}, onchange: null, onclick: null, disabled: false, value: '', title: '',
+    appendChild() {}, onchange: null, onclick: null, disabled: false, title: '',
   };
   return node;
 };

@@ -101,6 +101,7 @@
       <button id="pack-copy" class="plain" type="button">复制全局指令</button>
     </div>
     <div id="outline-body" class="report hidden" style="max-height:520px;overflow:auto"></div>
+    <div id="events-body" class="hidden" style="margin-top:10px;max-height:320px;overflow:auto"></div>
     <div class="row" style="margin-top:10px">
       <label class="field" style="min-width:180px">看细纲
         <select id="beats-chapter"><option value="">（先选书）</option></select>
@@ -455,6 +456,7 @@ async function loadStructure() {
         select.append(option);
       }
     }
+    renderChapterEvents(outline.exists);
     if (!outline.exists && !beats.exists && $('outline-body').classList.contains('hidden')) {
       $('outline-body').textContent = s.missingChapters && s.missingChapters.length && !(s.chaptersWithProfile)
         ? '这本书的批次结果里没有逐章档案（旧提示词跑出的 run）。用当前版本重跑分析后会补上。'
@@ -464,6 +466,42 @@ async function loadStructure() {
   } catch (err) {
     $('structure-status').textContent = '读取失败：' + err.message;
   }
+}
+
+async function loadChapterEvents() {
+  const box = $('events-body');
+  if (!runId) { box.innerHTML = ''; return; }
+  try {
+    const data = await getJson(`/longform/runs/${runId}/chapters.json`);
+    const chapters = data.chapters || [];
+    if (!chapters.length) {
+      box.innerHTML = '<div class="hint" style="padding:6px 0">还没有逐章档案。</div>';
+      return;
+    }
+    const head = '<div class="hint" style="padding:6px 0">逐章事件表（共 ' + chapters.length
+      + ' 章，可对照大纲与细纲）</div><table><thead><tr><th>章</th><th>标题</th><th>功能</th>'
+      + '<th>时间</th><th>地点</th><th>人物</th><th>事件</th><th>节拍</th></tr></thead><tbody>';
+    const rows = chapters.map((c) => {
+      const chips = (c.events || []).map((e) => '<div>· ' + escapeHtml(e) + '</div>').join('');
+      return '<tr><td class="num">' + c.chapter + '</td><td>' + escapeHtml(c.title || '')
+        + '</td><td>' + escapeHtml(c.function || '') + '</td><td>' + escapeHtml(c.time || '')
+        + '</td><td>' + escapeHtml((c.place || []).join('、')) + '</td><td>'
+        + escapeHtml((c.persons || []).join('、')) + '</td><td style="min-width:240px">' + chips
+        + '</td><td class="num">' + ((c.beats || []).length) + '</td></tr>';
+    }).join('');
+    box.innerHTML = head + rows + '</tbody></table>';
+    box.classList.remove('hidden');
+  } catch (err) {
+    box.innerHTML = '<div class="hint" style="padding:6px 0">逐章档案不可用：'
+      + escapeHtml(err.message) + '</div>';
+    box.classList.remove('hidden');
+  }
+}
+
+function escapeHtml(value) {
+  const node = document.createElement('div');
+  node.textContent = String(value == null ? '' : value);
+  return node.innerHTML;
 }
 
 async function waitJob(kind, doneCheck, onTick) {
@@ -557,11 +595,13 @@ $('beats-chapter').onchange = async (event) => {
 async function selectBookWithStructure(bookId) {
   await selectBook(bookId);
   await loadStructure();
+  await loadChapterEvents();
 }
 setInterval(() => { if (runId) loadStructure(); }, 20000);
 
 loadModel();
 loadBooks();
+loadChapterEvents();
 
 /* ===== 真实进度 ===== */
 var LIVE_URL = location.protocol+'//'+location.hostname+':8010/live';

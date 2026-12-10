@@ -41,7 +41,12 @@ const makeNode = (id) => {
       toggle(c, on) { if (on === undefined) on = !this._s.has(c); if (on) this._s.add(c); else this._s.delete(c); return on; },
       contains(c) { return this._s.has(c); },
     },
-    append(...kids) { this.children.push(...kids); },
+    append(...kids) { this.children.push(...kids);
+      if (this.tagName === "select" && !this.value) {
+        const first = kids.find((k) => k && k.value !== undefined && k.value !== "");
+        if (first) this.value = String(first.value);
+      }
+    },
     get options() {
       if (!this._options) {
         const self = this;

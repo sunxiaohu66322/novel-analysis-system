@@ -118,7 +118,7 @@ const sleep = (ms) => new Promise((r) => rt(r, ms));
   try { vm.runInContext(js, sandbox, { filename: 'longform.html' }); }
   catch (err) { errors.push('boot: ' + err.message); }
 
-  await new Promise((r) => global.setTimeout(r, 400)); console.log("APPENDLOG", JSON.stringify(appendLog.slice(0,5)));console.log("SYSBAR", document.getElementById("sysbar").textContent, "BOOKHTML", document.getElementById("book").innerHTML.length);console.log("TRACE", JSON.stringify(log.slice(0,6)), JSON.stringify(document.getElementById("book").value), JSON.stringify(sandbox.runId));
+  await sleep(400); if (0) console.log("APPENDLOG", JSON.stringify(appendLog.slice(0,5)));console.log("SYSBAR", document.getElementById("sysbar").textContent, "BOOKHTML", document.getElementById("book").innerHTML.length);console.log("TRACE", JSON.stringify(log.slice(0,6)), JSON.stringify(document.getElementById("book").value), JSON.stringify(sandbox.runId));
   const node = (n) => document.getElementById(n);
   const check = [];
 

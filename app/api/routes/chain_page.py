@@ -23,8 +23,9 @@ router = APIRouter(tags=["chain-page"])
 
 @router.get("/chain", include_in_schema=False)
 def chain_page() -> FileResponse:
+    # main.py 用的是 parents[1]/dashboard；路由文件多一层 api/routes，同样要用 parents[3]
     return FileResponse(
-        Path(__file__).resolve().parents[2] / "dashboard" / "chain.html",
+        Path(__file__).resolve().parents[3] / "dashboard" / "chain.html",
         headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
     )
 
